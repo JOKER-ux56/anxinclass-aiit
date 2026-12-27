@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:newclass/features/weather/weather_service.dart';
+import 'package:anxinclass/features/weather/weather_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'campus_weather_test.dart' show monday, cache, success;

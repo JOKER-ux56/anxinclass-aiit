@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:newclass/core/models/course.dart';
-import 'package:newclass/core/models/schedule_data.dart';
-import 'package:newclass/core/schedule/today_agenda.dart';
+import 'package:anxinclass/core/models/course.dart';
+import 'package:anxinclass/core/models/schedule_data.dart';
+import 'package:anxinclass/core/schedule/today_agenda.dart';
 
 void main() {
   final start = DateTime(2026, 12, 7);

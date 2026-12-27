@@ -4,13 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/core/widgets/ios_widgets.dart';
-import 'package:newclass/core/widgets/planner_bridge.dart';
-import 'package:newclass/core/widgets/widget_data.dart';
-import 'package:newclass/core/widgets/widget_options.dart';
-import 'package:newclass/features/settings/widget_preferences.dart';
-import 'package:newclass/features/settings/widget_settings_page.dart';
-import 'package:newclass/features/weather/weather_service.dart';
+import 'package:anxinclass/core/widgets/ios_widgets.dart';
+import 'package:anxinclass/core/widgets/planner_bridge.dart';
+import 'package:anxinclass/core/widgets/widget_data.dart';
+import 'package:anxinclass/core/widgets/widget_options.dart';
+import 'package:anxinclass/features/settings/widget_preferences.dart';
+import 'package:anxinclass/features/settings/widget_settings_page.dart';
+import 'package:anxinclass/features/weather/weather_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

@@ -30,10 +30,10 @@ class AcademicPage extends StatelessWidget {
       length: 2,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('教务查询'),
+          title: const Text('成绩与课表'),
           bottom: const TabBar(
             tabs: [
-              Tab(text: '考试安排'),
+              Tab(text: '成绩查询'),
               Tab(text: '学期课表'),
             ],
           ),
@@ -338,7 +338,7 @@ class _QueryTabState extends State<_QueryTab>
                 ),
               ),
               const SizedBox(height: 6),
-              const Text('每天自动查询本学期。考试安排可能变动，请以教务系统最新通知为准。'),
+              const Text('每天自动查询本学期成绩。成绩以教务系统最新公布为准。'),
             ] else ...[
               DropdownButtonFormField<int>(
                 key: ValueKey('week-$_week'),
@@ -365,7 +365,7 @@ class _QueryTabState extends State<_QueryTab>
                   : hasData
                   ? '手动刷新'
                   : widget.exams
-                  ? '查询考试'
+                  ? '查询成绩'
                   : '查询课表',
               onPressed: _query,
             ),

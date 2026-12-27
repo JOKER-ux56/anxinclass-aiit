@@ -4,7 +4,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app.dart';
 import 'core/storage/settings_store.dart';
 import 'core/widgets/widget_data.dart';
-import 'core/usage_tracker.dart';
 import 'data/electricity_api.dart';
 import 'data/electricity_service.dart';
 import 'data/schedule_service.dart';
@@ -28,7 +27,6 @@ Future<void> main() async {
   runApp(
     NewClassApp(
       store: store,
-      usage: UsageTracker(prefs),
       electricityService: electricityService,
       scheduleService: scheduleService,
       widgets: widgets,

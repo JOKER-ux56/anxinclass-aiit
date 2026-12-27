@@ -5,12 +5,12 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:newclass/core/storage/settings_store.dart';
-import 'package:newclass/data/pickup_history.dart';
-import 'package:newclass/features/campus/campus_screen.dart';
+import 'package:anxinclass/core/storage/settings_store.dart';
+import 'package:anxinclass/data/pickup_history.dart';
+import 'package:anxinclass/features/campus/campus_screen.dart';
 import 'package:provider/provider.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/features/pickup/pickup_screen.dart';
+import 'package:anxinclass/features/pickup/pickup_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {

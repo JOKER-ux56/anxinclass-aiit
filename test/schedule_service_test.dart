@@ -4,12 +4,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:newclass/core/models/schedule_data.dart';
-import 'package:newclass/core/storage/settings_store.dart';
-import 'package:newclass/core/widgets/widget_data.dart';
-import 'package:newclass/data/cookie_session.dart';
-import 'package:newclass/data/schedule_api.dart';
-import 'package:newclass/data/schedule_service.dart';
+import 'package:anxinclass/core/models/schedule_data.dart';
+import 'package:anxinclass/core/storage/settings_store.dart';
+import 'package:anxinclass/core/widgets/widget_data.dart';
+import 'package:anxinclass/data/cookie_session.dart';
+import 'package:anxinclass/data/schedule_api.dart';
+import 'package:anxinclass/data/schedule_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fakes.dart';

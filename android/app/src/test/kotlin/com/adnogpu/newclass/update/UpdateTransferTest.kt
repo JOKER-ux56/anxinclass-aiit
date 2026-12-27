@@ -4,6 +4,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -18,7 +19,8 @@ class UpdateTransferTest {
     @get:Rule val folder = TemporaryFolder()
     private val bytes = byteArrayOf(80, 75, 3, 4, 5, 6, 7, 8, 9, 10)
     private val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-    private val spec = UpdatePackage(30, "1.5.0", bytes.size.toLong(), sha, "v4.gh-proxy.org")
+    private val sourceUrl = "https://github.com/example/newclass/releases/download/latest/newclass.apk"
+    private val spec = UpdatePackage(30, "1.5.0", bytes.size.toLong(), sha, sourceUrl)
     private val part get() = File(folder.root, "${spec.key}.part")
     private val tag get() = File(folder.root, "${spec.key}.etag")
     private val requests = mutableListOf<Reply>()
@@ -26,7 +28,7 @@ class UpdateTransferTest {
     private class Reply(
         url: URL, val status: Int, val data: ByteArray, val range: String? = null,
         val length: Long = data.size.toLong(), val type: String = "application/octet-stream",
-        val tag: String? = "\"first\"",
+        val tag: String? = "\"first\"", val location: String? = null,
     ) : HttpURLConnection(url) {
         override fun connect() = Unit
         override fun disconnect() = Unit
@@ -38,6 +40,7 @@ class UpdateTransferTest {
         override fun getHeaderField(name: String) = when (name) {
             "Content-Range" -> range
             "ETag" -> tag
+            "Location" -> location
             else -> null
         }
     }
@@ -47,7 +50,8 @@ class UpdateTransferTest {
         reply: (URL) -> Reply,
     ) = UpdateTransfer(pkg, folder.root, check, progress) { url ->
         assertEquals("https", url.protocol)
-        assertEquals("/https://github.com/adnogpu/newclass/releases/download/latest/newclass.apk", url.path)
+        if (requests.isEmpty()) assertEquals(spec.url, url.toString())
+        assertTrue(url.host == "github.com" || url.host.endsWith(".githubusercontent.com"))
         reply(url).also { requests.add(it) }
     }
 
@@ -107,7 +111,7 @@ class UpdateTransferTest {
         assertEquals(null, requests.last().getRequestProperty("Range"))
     }
 
-    @Test fun rejectsErrorPagesIncorrectSizeAndRedirectsWithoutDestroyingValidPrefix() {
+    @Test fun rejectsErrorPagesIncorrectSizeAndIncompleteRedirectsWithoutDestroyingValidPrefix() {
         part.writeBytes(bytes.copyOf(5))
         for (make in listOf<(URL) -> Reply>(
             { Reply(it, 200, bytes, type = "text/html; charset=utf-8") },
@@ -132,48 +136,79 @@ class UpdateTransferTest {
         assertFalse(task.apk.exists())
     }
 
-    @Test fun isolationUsesVersionSizeAndHashButAllowsChangingMirrors() {
+    @Test fun isolationUsesVersionSizeAndHashAndOnlyAcceptsGitHubReleaseUrls() {
         assertFalse(spec.key == spec.copy(code = 31).key)
         assertFalse(spec.key == spec.copy(size = 20).key)
         assertFalse(spec.key == spec.copy(sha = "b".repeat(64)).key)
-        assertEquals(spec.key, spec.copy(route = "").key)
-        assertThrows(IllegalArgumentException::class.java) { spec.copy(route = "github.com") }
+        for (url in listOf(
+            "v4.gh-proxy.org", "https://newclass.afsmc.cn/newclass.apk", "http://github.com/example/newclass/releases/download/latest/newclass.apk",
+            "https://github.com/example/newclass/releases/download/latest/other.apk", "https://github.com/example/newclass/releases/download/latest/newclass.apk?mirror=1",
+            "https://github.com/example/foo..bar/releases/download/latest/newclass.apk", "https://user@github.com/example/newclass/releases/download/latest/newclass.apk",
+            "https://github.com.evil.test/example/newclass/releases/download/latest/newclass.apk", "https://github.com:444/example/newclass/releases/download/latest/newclass.apk",
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { spec.copy(url = url) }
+        }
+        val release = "/example/newclass/releases/download/latest/newclass.apk"
+        assertTrue(UpdatePackage.isAllowedDownloadUrl("https://github.com$release"))
+        assertTrue(UpdatePackage.isAllowedDownloadUrl("https://github.com:443$release"))
     }
 
-    @Test fun automaticSwitchResumesAnInterruptedStreamOnTheNextMirror() {
-        val task = transfer(spec.copy(route = "")) {
-            when (it.host) {
-                "v4.gh-proxy.org" -> Reply(it, 200, bytes.copyOf(5), length = 10)
-                "gh-proxy.org" -> Reply(it, 206, bytes.copyOfRange(5, 10), "bytes 5-9/10")
-                else -> error("unnecessary mirror")
-            }
+    @Test fun signedCdnRedirectResumesWithoutLosingPrefixOrValidator() {
+        val cdn = "https://release-assets.githubusercontent.com/assets/newclass.apk?sp=r&sig=example"
+        val first = transfer {
+            if (it.host == "github.com") Reply(it, 302, byteArrayOf(), location = cdn)
+            else Reply(it, 200, bytes.copyOf(5), length = 10)
         }
-        assertArrayEquals(bytes, task.download().readBytes())
-        assertEquals(2, requests.size)
+        assertThrows(IOException::class.java) { first.download() }
+        assertEquals(5L, part.length())
+        val resumed = transfer {
+            if (it.host == "github.com") Reply(it, 302, byteArrayOf(), location = cdn)
+            else Reply(it, 206, bytes.copyOfRange(5, 10), "bytes 5-9/10")
+        }
+        assertArrayEquals(bytes, resumed.download().readBytes())
+        assertEquals(4, requests.size)
+        assertEquals(cdn, requests.last().url.toString())
         assertEquals("bytes=5-", requests.last().getRequestProperty("Range"))
         assertEquals("\"first\"", requests.last().getRequestProperty("If-Range"))
     }
 
-    @Test fun mixedContentIsDiscardedBeforeNextMirror() {
+    @Test fun redirectedResponseWithWrongRangeKeepsValidPrefix() {
+        val cdn = "https://release-assets.githubusercontent.com/assets/newclass.apk"
         part.writeBytes(bytes.copyOf(5))
-        val task = transfer(spec.copy(route = "")) {
-            if (requests.isEmpty()) Reply(it, 206, ByteArray(5), "bytes 5-9/10")
-            else Reply(it, 200, bytes)
+        val task = transfer {
+            if (it.host == "github.com") Reply(it, 302, byteArrayOf(), location = cdn)
+            else Reply(it, 206, bytes.copyOfRange(5, 10), "bytes 4-9/10")
         }
-        assertArrayEquals(bytes, task.download().readBytes())
-        assertEquals(2, requests.size)
-        assertEquals(null, requests.last().getRequestProperty("Range"))
-    }
-
-    @Test fun automaticMirrorsAreBoundedAndStrictlyOrdered() {
-        val task = transfer(spec.copy(route = "")) { Reply(it, 503, byteArrayOf()) }
         assertThrows(IOException::class.java) { task.download() }
-        assertEquals(listOf("v4.gh-proxy.org", "gh-proxy.org", "v6.gh-proxy.org", "cdn.gh-proxy.org"), requests.map { it.url.host })
+        assertEquals(2, requests.size)
+        assertArrayEquals(bytes.copyOf(5), part.readBytes())
     }
 
-    @Test fun cancelledDownloadDoesNotAdvanceToAnotherMirrorAndCanResume() {
+    @Test fun redirectsOutsideGitHubHttpsAreRejectedWithoutTouchingPrefix() {
+        part.writeBytes(bytes.copyOf(5))
+        for (location in listOf(
+            "http://github.com/example/newclass/releases/download/latest/newclass.apk",
+            "https://github.com.evil.test/newclass.apk", "https://evilgithubusercontent.com/newclass.apk",
+            "https://github.com@evil.test/newclass.apk", "https://github.com:444/newclass.apk",
+        )) {
+            val before = requests.size
+            val task = transfer { Reply(it, 302, byteArrayOf(), location = location) }
+            assertThrows(IOException::class.java) { task.download() }
+            assertEquals(before + 1, requests.size)
+            assertArrayEquals(bytes.copyOf(5), part.readBytes())
+        }
+    }
+
+    @Test fun redirectLoopIsBounded() {
+        val task = transfer { Reply(it, 302, byteArrayOf(), location = spec.url) }
+        assertThrows(IOException::class.java) { task.download() }
+        assertEquals(UpdateTransfer.MAX_REDIRECTS + 1, requests.size)
+        assertTrue(requests.all { it.url.toString() == spec.url })
+    }
+
+    @Test fun cancelledDownloadStopsWithoutFollowingAnotherRedirectAndCanResume() {
         var cancelled = false
-        val task = transfer(spec.copy(route = ""), check = {
+        val task = transfer(spec, check = {
             if (cancelled) throw CancellationException()
         }, progress = { _, count, _ -> if (count > 0) cancelled = true }) {
             Reply(it, 200, bytes.copyOf(5), length = 10)

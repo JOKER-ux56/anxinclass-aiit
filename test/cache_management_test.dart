@@ -7,12 +7,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/core/storage/settings_store.dart';
-import 'package:newclass/features/calendar/calendar_data.dart';
-import 'package:newclass/features/calendar/calendar_store.dart';
-import 'package:newclass/features/settings/cache_management.dart';
-import 'package:newclass/features/settings/temporary_exports.dart';
-import 'package:newclass/features/weather/weather_service.dart';
+import 'package:anxinclass/core/storage/settings_store.dart';
+import 'package:anxinclass/features/calendar/calendar_data.dart';
+import 'package:anxinclass/features/calendar/calendar_store.dart';
+import 'package:anxinclass/features/settings/cache_management.dart';
+import 'package:anxinclass/features/settings/temporary_exports.dart';
+import 'package:anxinclass/features/weather/weather_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'campus_calendar_test.dart' show feed;

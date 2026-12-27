@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:intl/intl.dart';
@@ -221,32 +221,9 @@ class _ScheduleScreenState extends State<ScheduleScreen>
       await _scheduleService.begin();
       begun = true;
       try {
-        var data = await _scheduleService.trySilentSync();
-        const limit = ScheduleService.maxCaptchaAttempts;
-        String? notice;
-        for (var attempt = 0; data == null && attempt < limit; attempt++) {
-          if (!mounted || revision != _store.revision) return;
-          final challenge = await _scheduleService.fetchCaptcha();
-          if (!mounted || revision != _store.revision) return;
-          final automatic = CaptchaOcr.isSupported && attempt < limit - 1;
-          final answer = automatic
-              ? await CaptchaOcr.solve(challenge.imageBytes)
-              : await showCaptchaSheet(context, challenge, notice: notice);
-          if (answer == null) {
-            if (automatic) continue;
-            cancelled = true;
-            return;
-          }
-          try {
-            data = await _scheduleService.loginAndSync(
-              challenge: challenge,
-              answer: '$answer',
-            );
-          } on CaptchaRejectedException {
-            notice = '验证码错误，请重新输入';
-          }
-        }
-        if (data == null) throw const LoginException('验证码多次错误，请稍后再试');
+var data = await _scheduleService.trySilentSync();
+        data ??= await _scheduleService.loginAndSync();
+        if (data == null) throw const LoginException('课表同步失败，请稍后再试');
       } on ScheduleReviewRequired catch (review) {
         cancelled = true;
         if (!mounted ||

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../data/update_service.dart';
+import 'update_source.dart';
 
 class UpdateSettings {
   UpdateSettings(this._prefs);
@@ -15,6 +16,17 @@ class UpdateSettings {
   bool get automatic => _prefs.getBool('update.automatic') ?? true;
   int? get skipped => _prefs.getInt('update.skipped');
   UpdateRoute get route => UpdateRoute.parse(_prefs.getString('update.route'));
+  String? get repositoryOverride {
+    final value = _prefs.getString('update.repository')?.trim();
+    return value != null && UpdateSource.isValidRepository(value)
+        ? value
+        : null;
+  }
+
+  /// Runtime override first, then the repository baked in at build time.
+  String? get repository =>
+      repositoryOverride ?? UpdateSource.builtIn?.repository;
+  UpdateSource? get source => UpdateSource.tryParse(repository);
   bool shouldPrompt(int code) => automatic && skipped != code;
 
   Future<void> _save(Future<bool> operation) async {
@@ -31,6 +43,17 @@ class UpdateSettings {
   );
   Future<void> select(UpdateRoute route) =>
       _save(_prefs.setString('update.route', route.host));
+  Future<void> selectRepository(String? repository) async {
+    final value = repository?.trim() ?? '';
+    if (value.isNotEmpty && !UpdateSource.isValidRepository(value)) {
+      throw const UpdateException('仓库格式应为 owner/repo');
+    }
+    await _save(
+      value.isEmpty
+          ? _prefs.remove('update.repository')
+          : _prefs.setString('update.repository', value),
+    );
+  }
 
   UpdateInfo? get cached {
     final value = _prefs.getString('update.release');
@@ -46,8 +69,12 @@ class UpdateSettings {
     UpdateService service,
     InstalledVersion current,
   ) async {
-    final info = await service.fetchLatest(
-      route: route,
+    final target = source;
+    if (target == null) {
+      throw const UpdateException('尚未配置更新源，请填写 GitHub 仓库（owner/repo）');
+    }
+    final info = await service.fetchLatestFrom(
+      target,
       minimumCode: current.code,
       cached: cached,
     );

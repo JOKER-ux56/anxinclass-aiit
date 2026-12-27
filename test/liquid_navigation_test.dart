@@ -1,10 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/theme/app_theme.dart';
-import 'package:newclass/theme/appearance.dart';
-import 'package:newclass/theme/liquid_glass.dart';
-import 'package:newclass/theme/liquid_navigation.dart';
+import 'package:anxinclass/theme/app_theme.dart';
+import 'package:anxinclass/theme/appearance.dart';
+import 'package:anxinclass/theme/liquid_glass.dart';
+import 'package:anxinclass/theme/liquid_navigation.dart';
 
 void main() {
   testWidgets('glass off uses an opaque bar without any backdrop filtering', (

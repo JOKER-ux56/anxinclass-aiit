@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:newclass/data/pickup_api.dart';
-import 'package:newclass/data/pickup_history.dart';
+import 'package:anxinclass/data/pickup_api.dart';
+import 'package:anxinclass/data/pickup_history.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 PickupResult _result(

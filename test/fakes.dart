@@ -1,4 +1,4 @@
-import 'package:newclass/core/storage/settings_store.dart';
+import 'package:anxinclass/core/storage/settings_store.dart';
 
 class FakeCredentialStore implements CredentialStore {
   String? account;

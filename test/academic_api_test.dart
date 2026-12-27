@@ -4,10 +4,10 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:newclass/core/models/academic_term.dart';
-import 'package:newclass/core/models/exam_data.dart';
-import 'package:newclass/data/cookie_session.dart';
-import 'package:newclass/data/schedule_api.dart';
+import 'package:anxinclass/core/models/academic_term.dart';
+import 'package:anxinclass/core/models/exam_data.dart';
+import 'package:anxinclass/data/cookie_session.dart';
+import 'package:anxinclass/data/schedule_api.dart';
 
 const _term = '2026-2027-1';
 const _other = '2025-2026-2';

@@ -108,7 +108,7 @@ class MainActivity : FlutterActivity() {
                             )
                         }
                     }
-                    "updateCacheInfo", "updateStatus", "startUpdate", "cancelUpdate", "clearUpdate", "installApk", "openUpdateWebsite" ->
+                    "updateCacheInfo", "updateStatus", "startUpdate", "cancelUpdate", "clearUpdate", "installApk" ->
                         UpdateJobs.handle(this, call, result)
                     "appVersion" -> {
                         try {

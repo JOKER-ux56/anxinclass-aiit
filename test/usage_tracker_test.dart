@@ -5,8 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/core/usage_tracker.dart';
-import 'package:newclass/features/settings/usage_preferences.dart';
+import 'package:anxinclass/core/usage_tracker.dart';
+import 'package:anxinclass/features/settings/usage_preferences.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 

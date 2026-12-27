@@ -1,9 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:newclass/core/models/course.dart';
-import 'package:newclass/core/models/schedule_data.dart';
-import 'package:newclass/core/schedule/schedule_changes.dart';
-import 'package:newclass/core/schedule/schedule_edits.dart';
-import 'package:newclass/core/schedule/schedule_statistics.dart';
+import 'package:anxinclass/core/models/course.dart';
+import 'package:anxinclass/core/models/schedule_data.dart';
+import 'package:anxinclass/core/schedule/schedule_changes.dart';
+import 'package:anxinclass/core/schedule/schedule_edits.dart';
+import 'package:anxinclass/core/schedule/schedule_statistics.dart';
 
 const lesson = Course(
   name: '离散数学',

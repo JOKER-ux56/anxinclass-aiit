@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:newclass/core/models/schedule_data.dart';
-import 'package:newclass/data/idle_classroom.dart';
-import 'package:newclass/data/schedule_api.dart';
+import 'package:anxinclass/core/models/schedule_data.dart';
+import 'package:anxinclass/data/idle_classroom.dart';
+import 'package:anxinclass/data/schedule_api.dart';
 
 const _slots = [
   ScheduleSlot(label: '', sections: [1, 2], timeRange: '08:00-09:40'),

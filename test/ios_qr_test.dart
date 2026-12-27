@@ -3,12 +3,12 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/core/storage/settings_store.dart';
-import 'package:newclass/features/backup/backup.dart';
-import 'package:newclass/features/backup/backup_data.dart';
-import 'package:newclass/features/backup/backup_service.dart';
-import 'package:newclass/features/friends/friend_plan.dart';
-import 'package:newclass/features/friends/friend_share.dart';
+import 'package:anxinclass/core/storage/settings_store.dart';
+import 'package:anxinclass/features/backup/backup.dart';
+import 'package:anxinclass/features/backup/backup_data.dart';
+import 'package:anxinclass/features/backup/backup_service.dart';
+import 'package:anxinclass/features/friends/friend_plan.dart';
+import 'package:anxinclass/features/friends/friend_share.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 

@@ -38,7 +38,7 @@ internal object UpdateJobs {
     private fun SharedPreferences.spec(): UpdatePackage? {
         val sha = getString("sha256", null) ?: return null
         return UpdatePackage(getLong("versionCode", 0), getString("versionName", null).orEmpty(),
-            getLong("size", 0), sha, getString("route", null).orEmpty())
+            getLong("size", 0), sha, getString("url", null).orEmpty())
     }
 
     private fun SharedPreferences.active() = getString("state", null) in active
@@ -75,7 +75,7 @@ internal object UpdateJobs {
         require(call.argument<String>("apk") == "newclass.apk")
         val spec = UpdatePackage(call.argument<Number>("versionCode")!!.toLong(),
             call.argument<String>("versionName")!!, call.argument<Number>("size")!!.toLong(),
-            call.argument<String>("sha256")!!, call.argument<String>("route")!!)
+            call.argument<String>("sha256")!!, call.argument<String>("url")!!)
         check(spec.code > installed(context).code) { "此版本无需安装" }
         val request = OneTimeWorkRequest.Builder(UpdateWorker::class.java)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
@@ -83,7 +83,7 @@ internal object UpdateJobs {
         clear(context, spec.key)
         check(store.edit().putLong("versionCode", spec.code).putString("versionName", spec.name)
             .putLong("size", spec.size).putString("sha256", spec.sha).putString("apk", "newclass.apk")
-            .putString("route", spec.route).putString("id", request.id.toString())
+            .putString("url", spec.url).putString("id", request.id.toString())
             .putLong("updated", System.currentTimeMillis()).putString("state", "queued").commit())
         WorkManager.getInstance(context).enqueueUniqueWork(JOB, ExistingWorkPolicy.REPLACE, request).result.get()
     }
@@ -189,17 +189,6 @@ internal object UpdateJobs {
                             Unit
                         }
                         "installApk" -> install(activity, call.argument("sha256"))
-                        "openUpdateWebsite" -> {
-                            val store = prefs(context)
-                            check(!store.active()) { "请先取消下载" }
-                            when (store.getString("archiveError", null)) {
-                                ArchiveError.SIGNERS_DIFFER.name -> error(ArchiveError.SIGNERS_DIFFER.message)
-                                ArchiveError.PACKAGE.name -> error(ArchiveError.PACKAGE.message)
-                            }
-                            // Never pass release metadata or a caller-supplied URL to another app.
-                            Intent(Intent.ACTION_VIEW, Uri.parse("https://newclass.afsmc.cn/#download"))
-                                .addCategory(Intent.CATEGORY_BROWSABLE)
-                        }
                         else -> error("未知更新操作")
                     }
                 }
@@ -212,9 +201,7 @@ internal object UpdateJobs {
                                 result.error("permission", "允许安装此来源的应用后，请再次点按安装", null)
                             } else result.success(null)
                         } catch (_: Exception) {
-                            if (call.method == "openUpdateWebsite") {
-                                result.error("browser", "无法打开官网，请检查是否已安装浏览器", null)
-                            } else result.error("install", "无法打开系统安装界面", null)
+                            result.error("install", "无法打开系统安装界面", null)
                         }
                     } else result.success(value as? Map<*, *>)
                 }

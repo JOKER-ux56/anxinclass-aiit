@@ -99,7 +99,7 @@ class _UpdateDialog extends StatefulWidget {
   State<_UpdateDialog> createState() => _UpdateDialogState();
 }
 
-enum _ExternalStep { installer, website }
+enum _ExternalStep { installer }
 
 class _UpdateDialogState extends State<_UpdateDialog> {
   late final AppLifecycleListener _lifecycle;
@@ -152,8 +152,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
   }
 
   void _onResume() {
-    final step = _pending;
-    if (step == null || !mounted) return;
+    if (_pending == null || !mounted) return;
     // A short-lived external activity may return before the channel reply.
     if (_busy) {
       _resumedDuringLaunch = true;
@@ -164,9 +163,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         final installed = await ApkInstaller.isInstalled(widget.info);
         if (!mounted) return;
         _installed = installed;
-        if (!installed && step == _ExternalStep.website) {
-          _error = '尚未检测到新版本，请在浏览器下载后用系统安装器打开';
-        }
+        if (!installed) _retryInstall = true;
       }),
     );
   }
@@ -301,18 +298,19 @@ class _UpdateDialogState extends State<_UpdateDialog> {
               (task?.error.isNotEmpty == true ? task?.error : widget.warning);
     final notice = switch (_pending) {
       _ExternalStep.installer => '请在系统安装器中确认，返回后将检查安装结果',
-      _ExternalStep.website => '请在官网下载 Android 版，返回后将检查安装结果',
       null when _retryInstall && !_busy && error == null =>
         ready ? '安装未完成或已取消，可重试安装' : '安装未完成，请重新下载',
       _ => null,
     };
-    final route = settings?.route ?? UpdateRoute.automatic;
+    final source = settings?.source;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (task != null) _Progress(task: task),
         if (notice != null) Semantics(liveRegion: true, child: Text(notice)),
+        if (settings != null && source == null)
+          const Text('尚未配置更新源，请先在“设置 → 应用更新”填写 GitHub 仓库。'),
         if (error != null)
           Semantics(
             liveRegion: true,
@@ -325,27 +323,6 @@ class _UpdateDialogState extends State<_UpdateDialog> {
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             children: [
-              if (ApkInstaller.supported)
-                TextButton.icon(
-                  onPressed: _busy
-                      ? null
-                      : () => _run(
-                          ApkInstaller.openWebsite,
-                          external: _ExternalStep.website,
-                        ),
-                  icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                  label: const Text('用浏览器打开官网下载页'),
-                ),
-              if (!ready)
-                TextButton(
-                  onPressed: _busy || settings == null
-                      ? null
-                      : () async {
-                          await chooseUpdateRoute(context, settings);
-                          if (mounted) setState(() {});
-                        },
-                  child: Text('线路 · ${route.label}'),
-                ),
               if (!ready)
                 TextButton(
                   onPressed: _busy || settings == null
@@ -384,12 +361,12 @@ class _UpdateDialogState extends State<_UpdateDialog> {
             ),
             if (!_active && !blocked && widget.available)
               PrimaryButton(
-                onPressed: _busy || settings == null
+                onPressed: _busy || source == null
                     ? null
                     : () => _run(
                         () => ready
                             ? ApkInstaller.install(widget.info)
-                            : ApkInstaller.start(widget.info, route),
+                            : ApkInstaller.start(widget.info, source),
                         external: ready ? _ExternalStep.installer : null,
                       ),
                 label: _busy

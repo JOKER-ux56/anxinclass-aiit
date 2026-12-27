@@ -3,12 +3,12 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/core/models/course.dart';
-import 'package:newclass/core/models/schedule_data.dart';
-import 'package:newclass/core/storage/settings_store.dart';
-import 'package:newclass/features/friends/friend_plan.dart';
-import 'package:newclass/features/friends/friend_store.dart';
-import 'package:newclass/features/friends/friends.dart';
+import 'package:anxinclass/core/models/course.dart';
+import 'package:anxinclass/core/models/schedule_data.dart';
+import 'package:anxinclass/core/storage/settings_store.dart';
+import 'package:anxinclass/features/friends/friend_plan.dart';
+import 'package:anxinclass/features/friends/friend_store.dart';
+import 'package:anxinclass/features/friends/friends.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 

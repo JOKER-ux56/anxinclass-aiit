@@ -57,7 +57,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : Worker(context,
                 UpdateJobs.report(context, id, "retrying", host)
                 Result.retry()
             } else {
-                UpdateJobs.report(context, id, "failed", host, error = "下载或校验失败，请检查网络、存储空间或更换线路")
+                UpdateJobs.report(context, id, "failed", host, error = "下载或校验失败，请检查网络、存储空间或更新源")
                 Result.failure()
             }
         } finally {

@@ -11,6 +11,7 @@ import '../models/academic_term.dart';
 import '../models/electricity_balance.dart';
 import '../models/electricity_history.dart';
 import '../models/exam_data.dart';
+import '../models/exam_schedule.dart';
 import '../models/room_ref.dart';
 import '../schedule/schedule_archive.dart';
 import '../schedule/schedule_changes.dart';
@@ -131,6 +132,7 @@ class SettingsStore extends ChangeNotifier {
   static const roomRefKey = 'cache.room_ref';
   static const balanceKey = 'cache.balance';
   static const scheduleKey = 'cache.schedule';
+  static const examScheduleKey = 'cache.aiit_exam_schedule';
   static const semesterStartKey = 'settings.semester_start';
   static const semesterStartForKey = 'settings.semester_start_for';
   static const scheduleAutoSyncAttemptKey = 'cache.schedule_auto_sync_attempt';
@@ -145,10 +147,10 @@ class SettingsStore extends ChangeNotifier {
   RoomRef? resolvedRoom;
   ElectricityBalance? balance;
   ScheduleData? schedule;
+  ExamScheduleSnapshot? examSchedule;
   DateTime? semesterStart;
 
-  bool get isConfigured =>
-      account.trim().isNotEmpty && password.isNotEmpty && isValidRoomNo(roomNo);
+  bool get isConfigured => account.trim().isNotEmpty && password.isNotEmpty;
 
   bool get hasValidRoom => isValidRoomNo(roomNo);
 
@@ -221,8 +223,10 @@ class SettingsStore extends ChangeNotifier {
       final now = DateTime.now().millisecondsSinceEpoch;
       final old = _object(key);
       final start = old['start'];
-      if (old['revision'] == revision && start is int &&
-          start <= now && now - start < _leaseLifetime.inMilliseconds) {
+      if (old['revision'] == revision &&
+          start is int &&
+          start <= now &&
+          now - start < _leaseLifetime.inMilliseconds) {
         return null;
       }
       final token = jsonEncode({
@@ -235,21 +239,29 @@ class SettingsStore extends ChangeNotifier {
     });
   }
 
-  bool _owns(RefreshLease lease) => _current &&
-      revision == lease.revision && _prefs.get(lease.key) == lease.token;
+  bool _owns(RefreshLease lease) =>
+      _current &&
+      revision == lease.revision &&
+      _prefs.get(lease.key) == lease.token;
 
-  Future<bool> ownsRefresh(RefreshLease lease) => _write(() async => _owns(lease));
+  Future<bool> ownsRefresh(RefreshLease lease) =>
+      _write(() async => _owns(lease));
 
   Future<void> releaseRefresh(RefreshLease lease) => _write(() async {
     if (_prefs.get(lease.key) == lease.token) await _prefs.remove(lease.key);
   });
 
-  Future<void> reportRefreshError(RefreshLease lease, WidgetPublisher publisher) =>
-      _write(() async {
-        if (_owns(lease)) {
-          await publisher.setError(schedule: lease.key == _scheduleLease, failed: true);
-        }
-      });
+  Future<void> reportRefreshError(
+    RefreshLease lease,
+    WidgetPublisher publisher,
+  ) => _write(() async {
+    if (_owns(lease)) {
+      await publisher.setError(
+        schedule: lease.key == _scheduleLease,
+        failed: true,
+      );
+    }
+  });
 
   String get _accountHash => sha256.convert(utf8.encode(account)).toString();
   ScheduleData? _readOriginal() => readSchedule(_prefs, owner: _accountHash);
@@ -446,7 +458,9 @@ class SettingsStore extends ChangeNotifier {
   }
 
   ScheduleData _effectiveSchedule(ScheduleData base, ScheduleEdits value) =>
-      schedulePreferences.apply(value.apply(base, semesterStart: semesterStart));
+      schedulePreferences.apply(
+        value.apply(base, semesterStart: semesterStart),
+      );
 
   ScheduleData previewEdits(ScheduleEdits value) =>
       _effectiveSchedule(originalSchedule ?? _emptyTerm(), value);
@@ -480,7 +494,8 @@ class SettingsStore extends ChangeNotifier {
       if (!undo && value.adjustments != previous.adjustments) {
         for (final rule in value.adjustments.values) {
           if (rule != previous.adjustments[rule.target] &&
-              (schedule == null || !rule.inTerm(editingSemesterStart, maxWeek))) {
+              (schedule == null ||
+                  !rule.inTerm(editingSemesterStart, maxWeek))) {
             throw ArgumentError('调休日期须在当前学期内');
           }
         }
@@ -568,6 +583,7 @@ class SettingsStore extends ChangeNotifier {
     _revision = _prefs.getInt(_identityRevision) ?? 0;
     roomNo = readRoomNo(_prefs);
     _loadElectricity();
+    _loadExamSchedule();
     _undo.clear();
     _reloadSchedule();
     if (schedule != null && readSemesterStart(_prefs) != semesterStart) {
@@ -579,6 +595,7 @@ class SettingsStore extends ChangeNotifier {
     if (!_current || roomNo != readRoomNo(_prefs)) return;
     _reloadSchedule();
     _loadElectricity();
+    _loadExamSchedule();
     if (publish) {
       await _publishSchedule();
       await widgets?.publishElectricity(balance);
@@ -679,7 +696,8 @@ class SettingsStore extends ChangeNotifier {
       throw StateError('课表已变化，请重新同步');
     }
     if (latest != null && latest.fetchedAt.isAfter(value.fetchedAt)) return;
-    if (confirmation == null && latest != null &&
+    if (confirmation == null &&
+        latest != null &&
         ScheduleReviewRequired.needed(latest, value)) {
       throw ScheduleReviewRequired._(latest, value, revision);
     }
@@ -833,11 +851,16 @@ class SettingsStore extends ChangeNotifier {
   DateTime? get scheduleAutoSyncAttempt =>
       DateTime.tryParse(_prefs.getString(scheduleAutoSyncAttemptKey) ?? '');
 
-  Future<bool> markScheduleAutoSyncAttempt(DateTime value, {RefreshLease? lease}) =>
-      _write(() async {
-        if (!_current || (lease != null && !_owns(lease))) return false;
-        return _prefs.setString(scheduleAutoSyncAttemptKey, value.toIso8601String());
-      });
+  Future<bool> markScheduleAutoSyncAttempt(
+    DateTime value, {
+    RefreshLease? lease,
+  }) => _write(() async {
+    if (!_current || (lease != null && !_owns(lease))) return false;
+    return _prefs.setString(
+      scheduleAutoSyncAttemptKey,
+      value.toIso8601String(),
+    );
+  });
 
   static const _rejectedRevision = 'refresh.rejected_revision';
   bool get passwordRejected => _prefs.get(_rejectedRevision) == revision;
@@ -936,10 +959,13 @@ class SettingsStore extends ChangeNotifier {
   ) => _write(() async {
     if (lease.key != _scheduleLease || !_owns(lease)) return false;
     final key = _examKey(semester);
-    return _prefs.setString(key, jsonEncode({
-      ..._object(key),
-      'attemptedAt': started.toUtc().toIso8601String(),
-    }));
+    return _prefs.setString(
+      key,
+      jsonEncode({
+        ..._object(key),
+        'attemptedAt': started.toUtc().toIso8601String(),
+      }),
+    );
   });
 
   // Only a verified response may replace the shared secure session. Previewing
@@ -958,27 +984,76 @@ class SettingsStore extends ChangeNotifier {
     // Admission numbers and free-form remarks stay in the live response.
     // New model fields must be opted into this cache.
     const fields = {
-      'type', 'courseName', 'courseCode', 'teacher', 'campus', 'examCampus',
-      'session', 'examTime', 'room', 'seat', 'start', 'end',
+      'type',
+      'courseName',
+      'courseCode',
+      'teacher',
+      'campus',
+      'examCampus',
+      'score',
+      'session',
+      'examTime',
+      'room',
+      'seat',
+      'start',
+      'end',
     };
     final data = exams.toJson();
     for (final row in data['exams'] as List<Map<String, dynamic>>) {
       row.removeWhere((key, _) => !fields.contains(key));
     }
     final key = _examKey(exams.semester);
-    final saved = await _prefs.setString(key, jsonEncode({
-      'attemptedAt': _object(key)['attemptedAt'],
-      // The local lease ID distinguishes even responses with equal timestamps.
-      'id': lease.token,
-      'succeededAt': completedAt.toUtc().toIso8601String(),
-      'data': data,
-    }));
+    final saved = await _prefs.setString(
+      key,
+      jsonEncode({
+        'attemptedAt': _object(key)['attemptedAt'],
+        // The local lease ID distinguishes even responses with equal timestamps.
+        'id': lease.token,
+        'succeededAt': completedAt.toUtc().toIso8601String(),
+        'data': data,
+      }),
+    );
     if (saved && widgets?.enabled == true) {
       // Another engine may have edited the timetable during the exam request.
       _reloadSchedule();
       await _publishSchedule(now: completedAt, changedExamTerm: exams.semester);
     }
     return saved;
+  });
+
+  void _loadExamSchedule() {
+    final raw = _prefs.getString(examScheduleKey);
+    if (raw == null || raw.isEmpty) {
+      examSchedule = null;
+      return;
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      examSchedule = decoded is Map
+          ? ExamScheduleSnapshot.fromJson(Map<String, dynamic>.from(decoded))
+          : null;
+    } catch (_) {
+      examSchedule = null;
+    }
+  }
+
+  /// 保存学校门户排考结果；账号或认证版本已变化时丢弃过期响应。
+  Future<bool> saveExamSchedule(
+    ExamScheduleSnapshot value, {
+    int? expectedRevision,
+  }) => _write(() async {
+    if (!_current ||
+        (expectedRevision != null && expectedRevision != _revision)) {
+      return false;
+    }
+    final saved = await _prefs.setString(
+      examScheduleKey,
+      jsonEncode(value.toJson()),
+    );
+    if (!saved) return false;
+    examSchedule = value;
+    notifyListeners();
+    return true;
   });
 
   Future<void> _clearRoomCache({bool keepLease = false}) async {
@@ -1002,11 +1077,13 @@ class SettingsStore extends ChangeNotifier {
     changeHistory = const [];
     edits = const ScheduleEdits();
     schedule = null;
+    examSchedule = null;
     semesterStart = null;
     await _prefs.remove(semesterStartKey);
     await _prefs.remove(semesterStartForKey);
     await widgets?.setError(schedule: true, failed: false);
     await _prefs.remove(scheduleKey);
+    await _prefs.remove(examScheduleKey);
     await _prefs.remove(scheduleAutoSyncAttemptKey);
   }
 

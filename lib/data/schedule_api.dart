@@ -1,30 +1,25 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:html/dom.dart' as dom;
-import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 
-import '../core/models/academic_term.dart';
+import '../core/models/course.dart';
 import '../core/models/exam_data.dart';
 import '../core/models/schedule_data.dart';
-import '../core/schedule/schedule_parser.dart';
-import '../core/schedule/sync_window.dart';
-import 'cas_crypto.dart';
-import 'cookie_session.dart';
+import 'rsa_encryptor.dart';
 
+/// AIIT 教务接口异常。
 class ScheduleException implements Exception {
   const ScheduleException(this.message);
-
   final String message;
-
   @override
   String toString() => message;
 }
 
 class SchedulePausedException extends ScheduleException {
-  const SchedulePausedException() : super(ScheduleWindow.message);
+  const SchedulePausedException() : super('当前为系统维护时段，请稍后再试');
 }
 
 class ScheduleNetworkException extends ScheduleException {
@@ -32,7 +27,7 @@ class ScheduleNetworkException extends ScheduleException {
 }
 
 class ScheduleSessionExpiredException extends ScheduleException {
-  const ScheduleSessionExpiredException([super.message = '登录状态已失效']);
+  const ScheduleSessionExpiredException([super.message = '登录状态已失效，请重新登录']);
 }
 
 class LoginException extends ScheduleException {
@@ -40,473 +35,361 @@ class LoginException extends ScheduleException {
 }
 
 class PasswordRejectedException extends LoginException {
-  const PasswordRejectedException() : super('账号或密码错误，请在设置中核对后再同步');
+  const PasswordRejectedException() : super('学号或密码错误，请在设置中核对后再同步');
 }
 
 class ScheduleMaintenanceException extends ScheduleException {
-  const ScheduleMaintenanceException() : super('教务系统维护或暂不可用，请稍后再试');
+  const ScheduleMaintenanceException([super.message = '教务系统正在维护，请稍后再试']);
 }
 
 class ScheduleBusyException extends ScheduleException {
-  const ScheduleBusyException() : super('课表正在同步，请稍后查看');
+  const ScheduleBusyException([super.message = '正在同步，请稍候']);
 }
 
 class CaptchaRejectedException extends LoginException {
   const CaptchaRejectedException() : super('验证码错误');
 }
 
+/// 保留给旧版验证码 UI 的占位类型；AIIT 统一身份认证不需要验证码。
 class CaptchaChallenge {
   const CaptchaChallenge({required this.uid, required this.imageBytes});
-
   final String uid;
   final Uint8List imageBytes;
 }
 
+/// 安小信（安徽信息工程学院）统一身份认证 + 教务接口。
+///
+/// 上游 newclass 的 CAS/验证码流程已替换为 AIIT：`in.aiit.edu.cn`。
+/// 登录响应的 token 在 `data.token`，字段是下划线命名
+/// （`access_token` / `refresh_token`），与安小信原 App 抓包一致。
 class ScheduleApi {
-  ScheduleApi({
-    CookieSession? session,
-    DateTime Function() clock = DateTime.now,
-  }) : _clock = clock,
-       session = session ?? CookieSession() {
-    // A login or redirect chain can straddle the start of the night window.
-    this.session.beforeSend = () {
-      if (ScheduleWindow.paused(clock())) throw const SchedulePausedException();
-    };
-  }
+  ScheduleApi({http.Client? client}) : _client = client ?? http.Client();
 
-  static const casBase = 'https://cas.nustti.edu.cn';
-  static const jwBase = 'https://jwgl.nustti.edu.cn';
-  static const casService = '$jwBase/sso.jsp';
+  static const casBase = 'https://in.aiit.edu.cn';
+  static const jwBase = 'https://in.aiit.edu.cn/zhxy-csh';
+  static const _auth = 'https://in.aiit.edu.cn/zhxy-information/mobile/getToken.do';
+  static const _appId = '11111111111111111111111111111111';
 
-  final CookieSession session;
-  final DateTime Function() _clock;
+  final http.Client _client;
+  String _accessToken = '';
+  String _refreshToken = '';
+  String _userCode = '';
+  String _userName = '';
+  String _userType = '1';
 
-  bool get hasCookies => session.exportCookies().isNotEmpty;
+  bool get hasCookies => _accessToken.isNotEmpty;
 
-  void close() => session.close();
-
-  String exportCookiesJson() => jsonEncode(session.exportCookies());
-
-  void importCookiesJson(String raw) {
-    if (raw.trim().isEmpty) return;
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is Map) {
-        session.importCookies(Map<String, dynamic>.from(decoded));
-      }
-    } catch (_) {}
-  }
-
-  static final _maintenance = RegExp(
-    r'系统正在维护|系统维护中|正在升级维护|系统升级中|服务暂停|暂停服务|维护期间|系统维护公告|service unavailable|under maintenance|scheduled maintenance',
-    caseSensitive: false,
-  );
-
-  String _checkedBody(http.Response response) {
-    final body = utf8.decode(response.bodyBytes, allowMalformed: true);
-    if (response.statusCode == 408) {
-      throw const ScheduleNetworkException('连接超时，请稍后重试');
+  Future<Map<String, dynamic>> _decode(http.Response r, {bool login = false}) async {
+    if (r.statusCode < 200 || r.statusCode >= 300) {
+      throw ScheduleNetworkException('服务暂时不可用（HTTP ${r.statusCode}）');
     }
-    if (response.statusCode >= 500 ||
-        response.statusCode == 429 ||
-        (!body.contains('kbtable') && _maintenance.hasMatch(body))) {
-      throw const ScheduleMaintenanceException();
-    }
-    return body;
-  }
-
-  Future<CaptchaChallenge> fetchCaptcha() async {
+    late final dynamic raw;
     try {
-      final uri = Uri.parse('$casBase/lyuapServer/kaptcha').replace(
-        queryParameters: {
-          'uid': '',
-          '_t': '${DateTime.now().millisecondsSinceEpoch}',
-        },
-      );
-      final response = await session.get(
-        uri,
-        headers: {'Referer': '$casBase/lyuapServer/login'},
-      );
-      final body = _checkedBody(response);
-      if (response.statusCode >= 400) {
-        throw const ScheduleException('验证码加载失败');
-      }
-      final decoded = jsonDecode(body);
-      if (decoded is! Map) {
-        throw const ScheduleException('验证码返回异常');
-      }
-      final uid = '${decoded['uid'] ?? ''}';
-      final content = '${decoded['content'] ?? ''}';
-      if (uid.isEmpty || content.isEmpty) {
-        throw const ScheduleException('验证码返回异常');
-      }
-      final comma = content.indexOf(',');
-      final base64Part = comma >= 0 ? content.substring(comma + 1) : content;
-      return CaptchaChallenge(uid: uid, imageBytes: base64Decode(base64Part));
-    } on FormatException {
-      throw const ScheduleException('验证码返回异常');
-    } on ScheduleException {
-      rethrow;
-    } on TimeoutException {
-      throw const ScheduleNetworkException('连接超时，请稍后重试');
+      raw = jsonDecode(utf8.decode(r.bodyBytes));
     } catch (_) {
-      throw const ScheduleNetworkException('网络连接失败，请稍后重试');
+      throw const ScheduleMaintenanceException('教务返回内容无法识别，请稍后再试');
+    }
+    if (raw is! Map) throw const ScheduleMaintenanceException('教务返回格式异常');
+    final map = Map<String, dynamic>.from(raw);
+    if (login) return map;
+    final flag = map['flag'];
+    final code = '${map['code'] ?? ''}';
+    if (flag == false || code == '401' || code == '403' || code == '-1') {
+      final msg = '${map['msg'] ?? map['message'] ?? ''}';
+      if (msg.contains('登录') || msg.contains('token') || msg.contains('Token') || flag == null) {
+        throw ScheduleSessionExpiredException(msg.isEmpty ? '登录状态已失效，请重新登录' : msg);
+      }
+      throw ScheduleException(msg.isEmpty ? '教务请求失败' : msg);
+    }
+    return map;
+  }
+
+  Future<http.Response> _send(Future<http.Response> Function() run) async {
+    try {
+      return await run().timeout(const Duration(seconds: 25));
+    } on TimeoutException {
+      throw const ScheduleNetworkException('连接超时，请检查网络后重试');
+    } on SocketException {
+      throw const ScheduleNetworkException('网络不可用，请检查连接后重试');
+    } on http.ClientException {
+      throw const ScheduleNetworkException('网络请求失败，请检查连接后重试');
     }
   }
 
+  /// 统一身份认证登录。密码使用学校公钥 RSA/PKCS#1 加密后提交。
   Future<void> login({
     required String username,
     required String password,
-    required String captchaUid,
-    required String answer,
+    String? captchaUid,
+    String? answer,
   }) async {
-    try {
-      final ticket = await requestServiceTicket(
-        service: casService,
-        username: username,
-        password: password,
-        captchaUid: captchaUid,
-        answer: answer,
-      );
-      await _ssoToJw(ticket);
-    } on ScheduleException {
-      rethrow;
-    } on TimeoutException {
-      throw const ScheduleNetworkException('连接超时，请稍后重试');
-    } catch (_) {
-      throw const ScheduleNetworkException('网络连接失败，请稍后重试');
+    final code = username.trim();
+    if (code.isEmpty || password.isEmpty) {
+      throw const LoginException('请先填写学号和密码');
     }
-  }
-
-  /// Each portal needs its own single-use ticket, including its exact service URL.
-  Future<String> requestServiceTicket({
-    required String service,
-    required String username,
-    required String password,
-    required String captchaUid,
-    required String answer,
-  }) async {
-    try {
-      final serverMs = await _serverMilliseconds();
-      final token = CasCrypto.rawRsaHex('lyasp$serverMs');
-      final referer =
-          '$casBase/lyuapServer/login?service=${Uri.encodeComponent(service)}';
-      final response = await session.post(
-        Uri.parse('$casBase/lyuapServer/v1/tickets'),
-        followRedirects: false,
-        headers: {
-          'Origin': casBase,
-          'Referer': referer,
-          'X-Requested-With': 'XMLHttpRequest',
-          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-          'loginUserToken': token,
-        },
-        form: {
-          'username': username,
-          'password': CasCrypto.rawRsaHex(password),
-          'service': service,
-          'loginType': '',
-          'id': captchaUid,
-          'code': answer,
-        },
-      );
-
-      final decoded = _decodeJson(response);
-      final ticket = '${decoded['ticket'] ?? ''}';
-      final tgt = '${decoded['tgt'] ?? ''}';
-      if (ticket.isNotEmpty) return ticket;
-      if (tgt.isNotEmpty) return await _exchangeTicket(tgt, referer, service);
-      final data = decoded['data'];
-      final code = (data is Map ? data['code'] : null) ?? decoded['code'];
-      final meta = decoded['meta'];
-      final message =
-          '${(meta is Map ? meta['message'] : null) ?? decoded['message'] ?? ''}';
-      // Never display a server-supplied message or retry an unknown rejection.
-      if (code == 'PASSERROR' ||
-          RegExp(r'密码.{0,5}(错误|不正确)').hasMatch(message)) {
+    final r = await _send(() => _client.post(
+          Uri.parse(_auth),
+          headers: const {'Accept': 'application/json'},
+          body: <String, String>{
+            'userCode': code,
+            'password': RsaEncryptor.encryptPassword(password),
+          },
+        ));
+    final map = await _decode(r, login: true);
+    final data = map['data'];
+    final token = data is Map ? (data['token'] ?? data) : null;
+    // 服务端返回 access_token / refresh_token（snake_case）。兼容驼峰形式，
+    // 便于导入旧版/测试数据；不能只读 accessToken，否则登录成功也会被判成失败。
+    final rawAccess = token is Map ? (token['access_token'] ?? token['accessToken']) : null;
+    final accessToken = rawAccess == null ? '' : '$rawAccess';
+    if (token is! Map || accessToken.isEmpty) {
+      final msg = '${map['msg'] ?? map['message'] ?? '登录失败'}';
+      if (msg.contains('密码') || msg.contains('账号') || msg.contains('用户') || msg.contains('不存在')) {
         throw const PasswordRejectedException();
       }
-      if (code == 'CODEFALSE' ||
-          RegExp(r'验证码.{0,5}(错误|失效|过期|不正确)').hasMatch(message)) {
-        throw const CaptchaRejectedException();
-      }
-      if (message.contains('维护') || code == 'MAINTENANCE') {
-        throw const ScheduleMaintenanceException();
-      }
-      throw const LoginException('登录失败，请稍后重试');
-    } on ScheduleException {
-      rethrow;
-    } on TimeoutException {
-      throw const ScheduleNetworkException('连接超时，请稍后重试');
-    } catch (_) {
-      throw const ScheduleNetworkException('网络连接失败，请稍后重试');
+      throw LoginException(msg.isEmpty ? '登录失败，请稍后再试' : msg);
     }
+    _accessToken = accessToken;
+    _refreshToken = '${token['refresh_token'] ?? token['refreshToken'] ?? ''}';
+    _userCode = '${token['userCode'] ?? code}';
+    _userName = '${token['userName'] ?? ''}';
+    _userType = '${token['userType'] ?? '1'}';
   }
 
-  Future<ScheduleData> fetchSchedule() =>
-      _schedule(AcademicTerm.current(_clock()), automatic: true);
+  String exportCookiesJson() => jsonEncode(<String, String>{
+        'accessToken': _accessToken,
+        'refreshToken': _refreshToken,
+        'userCode': _userCode,
+        'userName': _userName,
+        'userType': _userType,
+      });
 
-  Future<ScheduleData> fetchTermSchedule(String semester, {int? week}) =>
-      _schedule(semester, week: week);
-
-  Future<ScheduleData> _schedule(
-    String semester, {
-    int? week,
-    bool automatic = false,
-  }) async {
-    _checkSemester(semester);
-    if (week != null && (week < 1 || week > 53)) {
-      throw const ScheduleException('周次应在 1 至 53 之间');
-    }
-    final uri = Uri.parse('$jwBase/jsxsd/xskb/xskb_list.do');
-    var page = await _queryPage(uri);
-    final selected = ScheduleParser.formValue(page, 'xnxq01id');
-    if (selected == null && page.querySelector('table#kbtable') == null) {
-      throw const ScheduleException('课表页面异常，请稍后重试');
-    }
-    // Only the original no-argument API accepts a legacy, unlabelled GET.
-    final legacy = automatic && selected == null;
-    if (week != null || (!legacy && selected != semester)) {
-      page = await _queryPage(
-        uri,
-        form: {
-          'jx0404id': '',
-          'cj0701id': '',
-          'zc': week?.toString() ?? '',
-          'xnxq01id': semester,
-          'kbjcmsid': ScheduleParser.formValue(page, 'kbjcmsid') ?? '',
-        },
-      );
-      if (ScheduleParser.formValue(page, 'xnxq01id') != semester) {
-        throw const ScheduleException('教务返回的课表学期与查询不符');
-      }
-      final selectedWeek = ScheduleParser.formValue(page, 'zc');
-      if (week != null &&
-          selectedWeek != null &&
-          int.tryParse(selectedWeek) != week) {
-        throw const ScheduleException('教务返回的课表周次与查询不符');
-      }
-    }
+  void importCookiesJson(String raw) {
     try {
-      final data = ScheduleParser.parseDocument(
-        page,
-        fetchedAt: _clock(),
-        week: week,
-      );
-      if (!legacy && data.slots.isEmpty) {
-        final table = page.querySelector('table#kbtable')!;
-        if (!RegExp(r'未查询到数据|暂无课程|暂无数据|没有课程').hasMatch(table.text)) {
-          throw const ScheduleException('课表缺少节次信息，请稍后重试');
-        }
-      }
-      return data;
-    } on ScheduleParseException catch (error) {
-      throw ScheduleException(error.message);
+      final value = jsonDecode(raw);
+      if (value is! Map) return;
+      _accessToken = '${value['accessToken'] ?? ''}';
+      _refreshToken = '${value['refreshToken'] ?? ''}';
+      _userCode = '${value['userCode'] ?? ''}';
+      _userName = '${value['userName'] ?? ''}';
+      _userType = '${value['userType'] ?? '1'}';
+    } catch (_) {
+      // 不兼容的旧版教务 Cookie 直接丢弃。
+      _accessToken = '';
     }
   }
 
-  Future<ExamData> fetchExams(String semester) async {
-    _checkSemester(semester);
-    final uri = Uri.parse('$jwBase/jsxsd/xsks/xsksap_list');
-    final exams = <Exam>[];
-    for (final (code, type) in const [('1', '期初'), ('2', '期中'), ('3', '期末')]) {
-      final page = await _queryPage(
-        uri,
-        referer: '$jwBase/jsxsd/xsks/xsksap_query',
-        form: {
-          'xqlbmc': type,
-          'sxxnxq': '',
-          'dqxnxq': '',
-          'ckbz': '',
-          'xnxqid': semester,
-          'xqlb': code,
-        },
-      );
-      // Some exam lists contain only the table. Check any echoed filters.
-      for (final (name, expected) in [
-        ('xnxqid', semester),
-        ('xnxq01id', semester),
-        ('xqlb', code),
-        ('xqlbmc', type),
-      ]) {
-        final actual = ScheduleParser.formValue(page, name);
-        if (actual != null && actual != expected) {
-          throw ScheduleException('教务返回的$type考试与查询条件不符');
-        }
-      }
-      exams.addAll(_readExams(page, type));
+  Map<String, String> get _identity => <String, String>{
+        'access_token': _accessToken,
+        '_userCode': _userCode,
+        'userId': _userCode,
+        // 安小信客户端先把姓名做一次 URL 编码，表单层还会再编码一次。
+        // 这里与参考客户端保持一致（服务端收到的 _userName 是百分号编码后的值）。
+        '_userName': Uri.encodeQueryComponent(_userName),
+        '_userType': _userType,
+        'appId': _appId,
+      };
+
+  Future<Map<String, dynamic>> _post(String path, Map<String, String> fields) async {
+    if (!hasCookies) throw const ScheduleSessionExpiredException();
+    final r = await _send(() => _client.post(
+          Uri.parse('$jwBase/$path'),
+          headers: const {'Accept': 'application/json'},
+          body: <String, String>{...fields, ..._identity},
+        ));
+    return _decode(r);
+  }
+
+  Future<({String year, String term, String week, int totalWeeks})> _currentTerm() async {
+    final map = await _post('dict/selectZcList.do', const {'_': ''});
+    final data = map['data'];
+    final rows = map['rows'];
+    if (data is! Map) throw const ScheduleMaintenanceException('未获取到当前教学周，请稍后再试');
+    final year = '${data['schoolYear'] ?? ''}';
+    final term = '${data['schoolTerm'] ?? ''}';
+    final week = '${data['week'] ?? ''}';
+    if (year.isEmpty || term.isEmpty || week.isEmpty) {
+      throw const ScheduleMaintenanceException('学校尚未发布本学期教学周');
     }
-    exams.sort((a, b) {
-      final left = a.start;
-      final right = b.start;
-      if (left == null) return right == null ? 0 : 1;
-      return right == null ? -1 : left.compareTo(right);
+    final total = rows is List ? rows.length : 20;
+    return (year: year, term: term, week: week, totalWeeks: total <= 0 ? 20 : total);
+  }
+
+  String _semester(String year, String term) {
+    final y = int.tryParse(year.substring(0, 4)) ?? DateTime.now().year;
+    final t = (int.tryParse(term) ?? 1) == 2 ? 2 : 1;
+    return '$y-${y + 1}-$t';
+  }
+
+  List<ScheduleSlot> _slots() => const [
+        ScheduleSlot(label: '1-2节', sections: [1, 2], timeRange: '08:30-10:05'),
+        ScheduleSlot(label: '3-4节', sections: [3, 4], timeRange: '10:25-12:00'),
+        ScheduleSlot(label: '5-6节', sections: [5, 6], timeRange: '14:00-15:35'),
+        ScheduleSlot(label: '7-8节', sections: [7, 8], timeRange: '15:55-17:30'),
+        ScheduleSlot(label: '9-10节', sections: [9, 10], timeRange: '19:00-20:35'),
+        ScheduleSlot(label: '11-12节', sections: [11, 12], timeRange: '20:45-22:15'),
+      ];
+
+  Future<List<({int day, List<Course> courses})>> _weekCourses(
+    String year,
+    String term,
+    int week, {
+    required String userCode,
+  }) async {
+    final map = await _post('mobile/selectStuSelfTimeTable.do', <String, String>{
+      'userCode': userCode,
+      'xn': year,
+      'xq': term,
+      'zc': '$week',
     });
-    return ExamData(
-      semester: semester,
-      queriedAt: _clock().toUtc(),
-      exams: exams,
-    );
-  }
-
-  static void _checkSemester(String semester) {
-    if (!AcademicTerm.valid(semester)) throw const ScheduleException('学期格式有误');
-  }
-
-  static final _noExams = RegExp(
-    r'^(?:未查询到|未查到|没有查询到|暂无|没有|无)(?:任何|相关|符合条件的)?(?:数据|记录|考试安排|考试)[！!。.]?$',
-  );
-
-  static List<Exam> _readExams(dom.Document page, String type) {
-    final table = page.querySelector('table#dataList');
-    final error = ScheduleException('$type考试表格异常，请稍后重试');
-    if (table == null) throw error;
-    // Keep the date and time separate when the portal wraps them onto two lines.
-    for (final br in table.querySelectorAll('br')) {
-      br.replaceWith(dom.Text(' '));
-    }
-    final headers = table
-        .querySelectorAll('th')
-        .map((cell) => cell.text.replaceAll(RegExp(r'\s+'), ''))
-        .toList();
-    if (!headers.contains('课程名称') || !headers.contains('考试时间')) throw error;
-
-    final exams = <Exam>[];
-    var markedEmpty = false;
-    for (final row in table.querySelectorAll('tr')) {
-      final cells = row
-          .querySelectorAll('td')
-          .map((cell) => cell.text.replaceAll(RegExp(r'\s+'), ' ').trim())
-          .toList();
-      if (cells.isEmpty) continue;
-      if (_noExams.hasMatch(cells.join().replaceAll(RegExp(r'\s+'), ''))) {
-        if (exams.isNotEmpty) throw error;
-        markedEmpty = true;
-        continue;
+    final rows = map['rows'];
+    if (rows is! List) return const [];
+    final result = <({int day, List<Course> courses})>[];
+    for (final row in rows.whereType<Map>()) {
+      final day = int.tryParse('${row['xq'] ?? ''}');
+      if (day == null || day < 1 || day > 7) continue;
+      final courses = <Course>[];
+      final list = row['kcVoList'];
+      if (list is List) {
+        for (final item in list.whereType<Map>()) {
+          final name = '${item['kcmc'] ?? ''}'.trim();
+          if (name.isEmpty) continue;
+          final start = int.tryParse('${item['ksjc'] ?? ''}');
+          final end = int.tryParse('${item['jsjc'] ?? ''}') ?? start;
+          if (start == null || end == null || start < 1 || end > 14) continue;
+          courses.add(Course(
+            name: name,
+            day: day,
+            sections: [for (var s = start; s <= end; s++) s],
+            weeks: [week],
+            teacher: '${item['teacherName'] ?? ''}'.trim(),
+            room: '${item['jsmc'] ?? ''}'.trim(),
+            rawPeriod: '$start-$end',
+            flag: '${item['kcbh'] ?? ''}'.trim(),
+          ));
+        }
       }
-      if (markedEmpty || cells.length != headers.length) throw error;
-      final fields = Map.fromIterables(headers, cells);
-      if (fields['课程名称']!.isEmpty) throw error;
-      exams.add(
-        Exam(
-          type: type,
-          courseName: fields['课程名称']!,
-          courseCode: fields['课程编号'] ?? '',
-          teacher: fields['授课教师'] ?? '',
-          campus: fields['校区'] ?? '',
-          examCampus: fields['考场校区'] ?? '',
-          session: fields['考试场次'] ?? '',
-          examTime: fields['考试时间']!,
-          room: fields['考场'] ?? '',
-          seat: fields['座位号'] ?? '',
-          admissionNo: fields['准考证号'] ?? '',
-          note: fields['备注'] ?? '',
-        ),
-      );
+      result.add((day: day, courses: courses));
     }
-    return exams;
+    return result;
   }
 
-  Future<dom.Document> _queryPage(
-    Uri uri, {
-    String? referer,
-    Map<String, String>? form,
-  }) async {
-    final http.Response response;
-    try {
-      response = form == null
-          ? await session.get(uri)
-          : await session.post(
-              uri,
-              form: form,
-              headers: {'Referer': referer ?? uri.toString()},
-            );
-    } on ScheduleException {
-      rethrow;
-    } on TimeoutException {
-      throw const ScheduleNetworkException('连接超时，请稍后重试');
-    } catch (_) {
-      throw const ScheduleNetworkException('网络连接失败，请稍后重试');
+  /// 读取当前教学周课表。每次刷新会重新探测当前周，跨周自动跟随学校校历。
+  Future<ScheduleData> fetchSchedule() async {
+    final info = await _currentTerm();
+    final week = int.tryParse(info.week) ?? 1;
+    final userCode = _userCode;
+    final campus = await _weekCourses(info.year, info.term, week, userCode: userCode);
+    final notes = <String>[];
+    final merged = <String, Course>{};
+    for (final day in campus) {
+      for (final c in day.courses) {
+        merged['`${c.name}|`${c.day}|`${c.sections.join(',')}|`${c.teacher}|`${c.room}'] = c;
+      }
     }
-    final html = _checkedBody(response);
-    if (response.statusCode == 401 ||
-        response.statusCode == 403 ||
-        (session.lastUri?.path.toLowerCase().contains('login') ?? false)) {
-      throw const ScheduleSessionExpiredException();
+    // 教务接口一次只返回一个教学周；首次同步汇总全学期，离线翻周也有课。
+    final total = info.totalWeeks.clamp(1, 30);
+    for (var w = 1; w <= total; w++) {
+      if (w == week) continue;
+      try {
+        final days = await _weekCourses(info.year, info.term, w, userCode: userCode);
+        for (final day in days) {
+          for (final c in day.courses) {
+            final key = '`${c.name}|`${c.day}|`${c.sections.join(',')}|`${c.teacher}|`${c.room}';
+            final old = merged[key];
+            merged[key] = old == null ? c : c.copyWith(weeks: [...old.weeks, w]..sort());
+          }
+        }
+      } catch (_) {
+        notes.add('第 `$w 周课表未能读取，可稍后手动刷新重试');
+      }
     }
-    if (response.statusCode != 200) throw const ScheduleException('教务请求失败');
-    final page = html_parser.parse(html);
-    final table = page.querySelector('table#kbtable, table#dataList');
-    if (table == null
-        ? html.contains('维护')
-        : _maintenance.hasMatch(table.text)) {
-      throw const ScheduleMaintenanceException();
-    }
-    if (RegExp(r'登录(状态)?(已)?(失效|过期)|请重新登录').hasMatch(table?.text ?? html) ||
-        (table == null &&
-            RegExp(
-              r'lyuapServer|统一身份认证|\blogin\b',
-              caseSensitive: false,
-            ).hasMatch(html))) {
-      throw const ScheduleSessionExpiredException();
-    }
-    return page;
-  }
-
-  Future<String> _exchangeTicket(
-    String tgt,
-    String referer,
-    String service,
-  ) async {
-    final response = await session.post(
-      Uri.parse('$casBase/lyuapServer/v1/tickets/${Uri.encodeComponent(tgt)}'),
-      followRedirects: false,
-      headers: {'Referer': referer},
-      form: {'service': service},
+    return ScheduleData(
+      semester: _semester(info.year, info.term),
+      timeModeId: 'aiit',
+      weekdays: ScheduleData.weekdayNames,
+      slots: _slots(),
+      courses: merged.values.toList(growable: false),
+      notes: notes,
+      fetchedAt: DateTime.now().toUtc(),
+      currentWeekHint: week,
+      weekCount: info.totalWeeks,
     );
-    final body = _checkedBody(response);
-    final location = response.headers['location'] ?? '';
-    final match =
-        RegExp(r'ST-[A-Za-z0-9._-]+').firstMatch(location) ??
-        RegExp(r'ST-[A-Za-z0-9._-]+').firstMatch(body);
-    if (match == null) {
-      throw const LoginException('换取登录票据失败');
-    }
-    return match.group(0)!;
   }
 
-  Future<void> _ssoToJw(String ticket) async {
-    final response = await session.get(
-      Uri.parse('$jwBase/sso.jsp?ticket=${Uri.encodeComponent(ticket)}'),
+  /// 查询指定学期某一周；不指定周次时汇总该学期各教学周。
+  Future<ScheduleData> fetchTermSchedule(String semester, {int? week}) async {
+    final m = RegExp(r'^(\d{4})-(\d{4})-([12])$').firstMatch(semester);
+    if (m == null) throw const ScheduleException('学期格式不正确');
+    final year = m.group(1)!;
+    final term = m.group(3)!;
+    final userCode = _userCode;
+    final info = await _currentTerm();
+    final current = _semester(info.year, info.term) == semester;
+    final int? total = current ? info.totalWeeks : null;
+    final Map<String, Course> merged = {};
+    final List<int> targets = week != null
+        ? [week]
+        : [for (var w = 1; w <= (total ?? 20); w++) w];
+    var latestWeek = targets.last;
+    for (final w in targets) {
+      latestWeek = w;
+      final days = await _weekCourses(year, term, w, userCode: userCode);
+      for (final day in days) {
+        for (final c in day.courses) {
+          final key = '${c.name}|${c.day}|${c.sections.join(',')}|${c.teacher}|${c.room}';
+          final old = merged[key];
+          if (old == null) {
+            merged[key] = c;
+          } else {
+            merged[key] = c.copyWith(weeks: [...old.weeks, w]..sort());
+          }
+        }
+      }
+    }
+    return ScheduleData(
+      semester: semester,
+      timeModeId: 'aiit',
+      weekdays: ScheduleData.weekdayNames,
+      slots: _slots(),
+      courses: merged.values.toList(growable: false),
+      notes: week == null && !current ? const ['历史学期按 1–20 周汇总，以教务系统实际周次为准'] : const [],
+      fetchedAt: DateTime.now().toUtc(),
+      currentWeekHint: current ? int.tryParse(info.week) : null,
+      weekCount: week == null ? (total ?? latestWeek) : latestWeek,
     );
-    final finalUri = session.lastUri?.toString() ?? '';
-    final body = _checkedBody(response);
-    if (response.statusCode == 401 ||
-        response.statusCode == 403 ||
-        session.lastUri?.path.contains('/login') == true) {
-      throw const ScheduleSessionExpiredException('登录状态已失效，请稍后重新同步');
-    }
-    if (!finalUri.contains('xsMain') &&
-        !finalUri.contains('jsxsd') &&
-        !body.contains('xsMain') &&
-        !body.contains('jsxsd')) {
-      throw const LoginException('教务系统登录失败');
-    }
   }
 
-  Future<int> _serverMilliseconds() async {
-    final response = await session.get(Uri.parse('$casBase/'));
-    _checkedBody(response);
-    final date = parseHttpDate(response.headers['date']);
-    return (date ?? DateTime.now()).millisecondsSinceEpoch;
+  /// 查询成绩单。返回结构复用上游 ExamData 缓存，单条成绩字段见 [Exam.score]。
+  Future<ExamData> fetchExams(String semester) async {
+    final m = RegExp(r'^(\d{4})-(\d{4})-([12])$').firstMatch(semester);
+    if (m == null) throw const ScheduleException('学期格式不正确');
+    final map = await _post('mobile/stuExamScore.do', <String, String>{
+      'userCode': _userCode,
+      'kkxn': '${m.group(1)}-${m.group(2)}',
+      'kkxq': m.group(3)!,
+    });
+    final rows = map['rows'];
+    final exams = <Exam>[];
+    if (rows is List) {
+      for (final item in rows.whereType<Map>()) {
+        final name = '${item['kcmc'] ?? ''}'.trim();
+        if (name.isEmpty) continue;
+        exams.add(Exam(
+          type: '${item['kclb'] ?? ''}'.trim(),
+          courseName: name,
+          courseCode: '${item['kcdm'] ?? ''}'.trim(),
+          teacher: '${item['rkjs'] ?? ''}'.trim(),
+          note: '${item['kkbm'] ?? ''}'.trim(),
+          session: '${item['ksxz'] ?? ''}'.trim(),
+          admissionNo: '${item['xf'] ?? ''}'.trim(),
+          examTime: '${item['hdjd'] ?? ''}'.trim(),
+          score: '${item['cj'] ?? ''}'.trim(),
+        ));
+      }
+    }
+    return ExamData(semester: semester, queriedAt: DateTime.now().toUtc(), exams: exams);
   }
 
-  Map<String, dynamic> _decodeJson(http.Response response) {
-    final body = _checkedBody(response);
-    try {
-      final decoded = jsonDecode(body);
-      if (decoded is Map) return Map<String, dynamic>.from(decoded);
-    } catch (_) {}
-    throw const LoginException('登录服务返回异常');
-  }
+  void close() => _client.close();
 }

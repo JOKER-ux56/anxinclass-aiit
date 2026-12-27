@@ -16,23 +16,32 @@ enum HomeModule {
   final IconData icon;
 }
 
+/// AIIT 版本仅保留已能由安小信课表独立提供的主页模块。
+const supportedHomeModules = <HomeModule>[
+  HomeModule.timer,
+  HomeModule.agenda,
+  HomeModule.tasks,
+];
+
 final homeLayout = ValueNotifier(const HomeLayout());
 
 @immutable
 class HomeLayout {
   const HomeLayout({
-    this.order = HomeModule.values,
-    this.hidden = const {HomeModule.power, HomeModule.pickup},
+    this.order = supportedHomeModules,
+    this.hidden = const {},
   });
   static const _key = 'home.modules.v1';
   final List<HomeModule> order;
   final Set<HomeModule> hidden;
-  Iterable<HomeModule> get visible => order.where((m) => !hidden.contains(m));
+  Iterable<HomeModule> get visible => order.where(
+        (m) => supportedHomeModules.contains(m) && !hidden.contains(m),
+      );
 
   static HomeLayout load(SharedPreferences prefs) {
     final saved = prefs.get(_key);
     if (saved is! List<String>) return const HomeLayout();
-    final modules = HomeModule.values.asNameMap();
+    final modules = supportedHomeModules.asNameMap();
     final order = <HomeModule>{};
     final hidden = <HomeModule>{};
     for (final entry in saved) {
@@ -41,9 +50,11 @@ class HomeLayout {
       if (module != null && order.add(module) && off) hidden.add(module);
     }
     if (order.isEmpty) return const HomeLayout();
-    hidden.addAll(const HomeLayout().hidden.difference(order));
-    order.addAll(HomeModule.values);
-    return HomeLayout(order: order.toList(), hidden: hidden);
+    order.addAll(supportedHomeModules);
+    return HomeLayout(
+      order: order.toList(),
+      hidden: hidden.where(supportedHomeModules.contains).toSet(),
+    );
   }
 
   HomeLayout move(int from, int to) {

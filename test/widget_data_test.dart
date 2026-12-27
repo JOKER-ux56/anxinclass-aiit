@@ -1,10 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:newclass/core/models/course.dart';
-import 'package:newclass/core/models/exam_data.dart';
-import 'package:newclass/core/models/schedule_data.dart';
-import 'package:newclass/core/models/electricity_balance.dart';
-import 'package:newclass/core/models/room_ref.dart';
-import 'package:newclass/core/widgets/widget_data.dart';
+import 'package:anxinclass/core/models/course.dart';
+import 'package:anxinclass/core/models/exam_data.dart';
+import 'package:anxinclass/core/models/schedule_data.dart';
+import 'package:anxinclass/core/models/electricity_balance.dart';
+import 'package:anxinclass/core/models/room_ref.dart';
+import 'package:anxinclass/core/widgets/widget_data.dart';
 
 ScheduleData _schedule() => ScheduleData(
   semester: '2026-2027-1',

@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:newclass/data/captcha_ocr.dart';
+import 'package:anxinclass/data/captcha_ocr.dart';
 
 void main() {
   test('parses arithmetic from ddddocr output', () {

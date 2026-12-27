@@ -6,12 +6,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/core/models/course.dart';
-import 'package:newclass/core/models/schedule_data.dart';
-import 'package:newclass/core/schedule/today_agenda.dart';
-import 'package:newclass/features/weather/campus_weather.dart';
-import 'package:newclass/features/weather/weather_advice.dart';
-import 'package:newclass/features/weather/weather_service.dart';
+import 'package:anxinclass/core/models/course.dart';
+import 'package:anxinclass/core/models/schedule_data.dart';
+import 'package:anxinclass/core/schedule/today_agenda.dart';
+import 'package:anxinclass/features/weather/campus_weather.dart';
+import 'package:anxinclass/features/weather/weather_advice.dart';
+import 'package:anxinclass/features/weather/weather_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 final monday = DateTime(2026, 12, 14, 7, 30);

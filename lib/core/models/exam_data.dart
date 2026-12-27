@@ -1,4 +1,4 @@
-class ExamData {
+﻿class ExamData {
   const ExamData({
     required this.semester,
     required this.queriedAt,
@@ -38,9 +38,10 @@ class Exam {
     this.seat = '',
     this.admissionNo = '',
     this.note = '',
-    this._start,
-    this._end,
-  });
+    this.score = '',
+    DateTime? start,
+    DateTime? end,
+  }) : _start = start, _end = end;
 
   final String type;
   final String courseName;
@@ -54,6 +55,8 @@ class Exam {
   final String seat;
   final String admissionNo;
   final String note;
+  /// 总评成绩（AIIT 成绩单）。
+  final String score;
   final DateTime? _start;
   final DateTime? _end;
 
@@ -96,6 +99,7 @@ class Exam {
     'seat': seat,
     'admissionNo': admissionNo,
     'note': note,
+    'score': score,
     'start': start?.toUtc().toIso8601String(),
     'end': end?.toUtc().toIso8601String(),
   };
@@ -113,6 +117,7 @@ class Exam {
     seat: '${json['seat'] ?? ''}',
     admissionNo: '${json['admissionNo'] ?? ''}',
     note: '${json['note'] ?? ''}',
+    score: '${json['score'] ?? ''}',
     start: DateTime.tryParse('${json['start'] ?? ''}')?.toUtc(),
     end: DateTime.tryParse('${json['end'] ?? ''}')?.toUtc(),
   );

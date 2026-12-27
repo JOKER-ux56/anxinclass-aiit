@@ -3,13 +3,13 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/core/models/electricity_balance.dart';
-import 'package:newclass/core/models/electricity_history.dart';
-import 'package:newclass/core/models/room_ref.dart';
-import 'package:newclass/core/widgets/widget_data.dart';
-import 'package:newclass/core/widgets/widget_options.dart';
-import 'package:newclass/features/settings/widget_preferences.dart';
-import 'package:newclass/features/settings/widget_settings_page.dart';
+import 'package:anxinclass/core/models/electricity_balance.dart';
+import 'package:anxinclass/core/models/electricity_history.dart';
+import 'package:anxinclass/core/models/room_ref.dart';
+import 'package:anxinclass/core/widgets/widget_data.dart';
+import 'package:anxinclass/core/widgets/widget_options.dart';
+import 'package:anxinclass/features/settings/widget_preferences.dart';
+import 'package:anxinclass/features/settings/widget_settings_page.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

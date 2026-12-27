@@ -1,48 +1,32 @@
-import 'package:flutter/foundation.dart';
+import 'dart:async';
 
 import '../core/models/schedule_data.dart';
 import '../core/storage/settings_store.dart';
-import '../core/schedule/sync_window.dart';
 import '../core/widgets/widget_data.dart';
-import 'captcha_ocr.dart';
 import 'schedule_api.dart';
 
-/// Exists only while callers are waiting on the same daily operation.
-class _DailyRun {
-  late final Future<bool> result;
-  ScheduleException? error;
-  ScheduleReviewRequired? review;
-  String? cookies;
-}
-
+/// 安小信课表同步：使用学号+密码换取 AIIT token，不依赖验证码。
 class ScheduleService {
   ScheduleService({
     required this.store,
     required this.widgets,
     ScheduleApi Function()? apiFactory,
     this.clock = DateTime.now,
-  }) : _apiFactory = apiFactory ?? (() => ScheduleApi(clock: clock));
+  }) : _apiFactory = apiFactory ?? (() => ScheduleApi());
 
   final DateTime Function() clock;
-
   final SettingsStore store;
   final WidgetPublisher widgets;
   final ScheduleApi Function() _apiFactory;
 
   ScheduleApi? _api;
   RefreshLease? _lease;
-  static const maxCaptchaAttempts = 3;
-  final _daily = <int, _DailyRun>{};
-  Future<ScheduleData?>? _silent;
+  Future<bool>? _daily;
 
   Future<void> begin() async {
-    if (ScheduleWindow.paused(clock())) throw const SchedulePausedException();
     final revision = store.revision;
     if (_lease != null) throw const ScheduleBusyException();
-    final lease = await store.claimRefresh(
-      schedule: true,
-      expectedRevision: revision,
-    );
+    final lease = await store.claimRefresh(schedule: true, expectedRevision: revision);
     if (lease == null) throw const ScheduleBusyException();
     _lease = lease;
     try {
@@ -56,9 +40,7 @@ class ScheduleService {
     }
   }
 
-  Future<ScheduleData?> trySilentSync() => _silent ??= _tryCookies();
-
-  Future<ScheduleData?> _tryCookies() async {
+  Future<ScheduleData?> trySilentSync() async {
     final api = _requireApi();
     if (!api.hasCookies) return null;
     final lease = _lease!;
@@ -71,47 +53,19 @@ class ScheduleService {
     }
   }
 
-  // A tap during a daily fetch should share its result, including a rejection
-  // or suspicious timetable. Only a skipped check needs a new manual fetch.
-  Future<bool> joinDailySync(
-    Future<bool> Function(ScheduleReviewRequired) ask,
-  ) async {
-    final revision = store.revision;
-    final run = _daily[revision];
-    if (run == null) return false;
-    final saved = await run.result;
-    if (revision != store.revision) throw const ScheduleException('教务账号已更改');
-    if (run.error != null) throw run.error!;
-    final review = run.review;
-    if (review == null) return saved;
-    if (!await ask(review)) throw const ScheduleException('已保留原课表');
-    await store.saveSchedule(
-      review.incoming,
-      expectedRevision: revision,
-      confirmation: review,
-      cookies: run.cookies,
-      publisher: widgets,
-    );
-    return true;
-  }
+  /// 兼容旧接口：AIIT 同步很短，无需合并每日任务。
+  Future<bool> joinDailySync(dynamic Function(ScheduleReviewRequired) ask) async => false;
 
-  /// Refreshes the timetable at most once every 24 hours without any UI.
-  /// iOS only reuses saved cookies. Android can also log in through OCR.
+  /// 每天首次启动时静默刷新当前教学周（必要时用已保存的学号和密码重新登录）。
   Future<bool> maybeDailySilentSync({DateTime? now}) {
-    final current = now ?? clock();
-    if (!store.isConfigured || ScheduleWindow.paused(current)) {
-      return Future.value(false);
-    }
-    final revision = store.revision;
-    final pending = _daily[revision];
-    if (pending != null) return pending.result;
-    final run = _daily[revision] = _DailyRun();
-    return run.result = _dailySync(current, revision, run).whenComplete(() {
-      _daily.remove(revision);
-    });
+    if (!store.isConfigured) return Future.value(false);
+    final pending = _daily;
+    if (pending != null) return pending;
+    return _daily = _dailySync(now ?? clock()).whenComplete(() => _daily = null);
   }
 
-  Future<bool> _dailySync(DateTime current, int revision, _DailyRun run) async {
+  Future<bool> _dailySync(DateTime current) async {
+    final revision = store.revision;
     ScheduleApi? api;
     RefreshLease? lease;
     try {
@@ -121,76 +75,36 @@ class ScheduleService {
         dailyAt: current,
       );
       if (lease == null || store.passwordRejected) return false;
-      final cookiesOnly = defaultTargetPlatform == TargetPlatform.iOS;
+      if (!await store.markScheduleAutoSyncAttempt(current, lease: lease)) return false;
       final raw = await store.readScheduleCookies();
       if (revision != store.revision) return false;
-      if (cookiesOnly && (raw == null || raw.trim().isEmpty)) return false;
       api = _apiFactory();
-      if (raw != null && raw.isNotEmpty) {
-        api.importCookiesJson(raw);
-      }
-      final hasCookies = api.hasCookies;
-      if (cookiesOnly && !hasCookies) return false;
-
-      if (!await store.markScheduleAutoSyncAttempt(current, lease: lease)) {
-        return false;
-      }
+      if (raw != null && raw.isNotEmpty) api.importCookiesJson(raw);
       ScheduleData? data;
-      if (hasCookies) {
-        try {
-          data = await api.fetchSchedule();
-        } on ScheduleSessionExpiredException {
-          data = null;
-        }
+      try {
+        if (api.hasCookies) data = await api.fetchSchedule();
+      } on ScheduleSessionExpiredException {
+        data = null;
       }
-      if (data == null && !cookiesOnly && revision == store.revision) {
-        data = await _silentLoginAndFetch(api, lease);
+      if (data == null) {
+        await api.login(username: store.account, password: store.password);
+        data = await api.fetchSchedule();
       }
-      if (data == null) throw const ScheduleSessionExpiredException();
       await _save(data, api, lease);
       return true;
-    } on SchedulePausedException {
-      await store.releasePausedAttempt(current, revision);
-      return false;
-    } on ScheduleReviewRequired catch (review) {
-      run.review = review;
-      run.cookies = api?.exportCookiesJson();
-      return false;
-    } catch (error) {
-      if (error is ScheduleException &&
-          error is! ScheduleSessionExpiredException) {
-        run.error = error;
-      }
+    } on PasswordRejectedException {
       if (lease != null) {
-        if (error is PasswordRejectedException) {
-          await store.markPasswordRejected(lease);
-        }
+        await store.markPasswordRejected(lease);
         await store.reportRefreshError(lease, widgets);
       }
+      return false;
+    } catch (_) {
+      if (lease != null) await store.reportRefreshError(lease, widgets);
       return false;
     } finally {
       api?.close();
       if (lease != null) await store.releaseRefresh(lease);
     }
-  }
-
-  Future<ScheduleData?> _silentLoginAndFetch(
-    ScheduleApi api,
-    RefreshLease lease,
-  ) async {
-    if (!CaptchaOcr.isSupported) return null;
-    for (var attempt = 0; attempt < maxCaptchaAttempts; attempt++) {
-      await _checkSession(lease);
-      final challenge = await api.fetchCaptcha();
-      final answer = await CaptchaOcr.solve(challenge.imageBytes);
-      if (answer == null) continue;
-      try {
-        return await _login(api, lease, challenge, '$answer');
-      } on CaptchaRejectedException {
-        continue;
-      }
-    }
-    throw const CaptchaRejectedException();
   }
 
   Future<void> _checkSession(RefreshLease lease) async {
@@ -199,40 +113,18 @@ class ScheduleService {
     }
   }
 
-  Future<CaptchaChallenge> fetchCaptcha() async {
-    final api = _requireApi();
-    await _checkSession(_lease!);
-    return api.fetchCaptcha();
-  }
-
-  Future<ScheduleData> _login(
-    ScheduleApi api,
-    RefreshLease lease,
-    CaptchaChallenge challenge,
-    String answer,
-  ) async {
-    await _checkSession(lease);
-    if (store.account.isEmpty || store.password.isEmpty) {
-      throw const LoginException('请先填写教务账号和密码');
-    }
-    await api.login(
-      username: store.account,
-      password: store.password,
-      captchaUid: challenge.uid,
-      answer: answer,
-    );
-    await _checkSession(lease);
-    return api.fetchSchedule();
-  }
-
-  Future<ScheduleData> loginAndSync({
-    required CaptchaChallenge challenge,
-    required String answer,
-  }) async {
+  /// 登录安小信统一身份认证并同步当前教学周。
+  Future<ScheduleData> loginAndSync() async {
     final api = _requireApi();
     final lease = _lease!;
     try {
-      final data = await _login(api, lease, challenge, answer);
+      await _checkSession(lease);
+      if (store.account.isEmpty || store.password.isEmpty) {
+        throw const LoginException('请先填写学号和密码');
+      }
+      await api.login(username: store.account, password: store.password);
+      await _checkSession(lease);
+      final data = await api.fetchSchedule();
       await _save(data, api, lease);
       return data;
     } on PasswordRejectedException {
@@ -252,7 +144,6 @@ class ScheduleService {
   Future<void> end() async {
     final lease = _lease;
     _lease = null;
-    _silent = null;
     _api?.close();
     _api = null;
     if (lease != null) await store.releaseRefresh(lease);
@@ -260,9 +151,7 @@ class ScheduleService {
 
   ScheduleApi _requireApi() {
     final api = _api;
-    if (api == null) {
-      throw const ScheduleException('同步会话已结束');
-    }
+    if (api == null) throw const ScheduleException('同步会话已结束');
     return api;
   }
 

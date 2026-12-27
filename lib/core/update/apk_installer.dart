@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../data/update_service.dart';
+import 'update_source.dart';
 
 /// A snapshot of the native job. No subscription owns the work or its lifetime.
 class UpdateDownload {
@@ -77,14 +78,14 @@ abstract final class ApkInstaller {
     }
   }
 
-  static Future<void> start(UpdateInfo info, UpdateRoute route) =>
+  static Future<void> start(UpdateInfo info, UpdateSource source) =>
       _invoke('startUpdate', {
         'versionName': info.versionName,
         'versionCode': info.versionCode,
         'sha256': info.sha256,
         'size': info.size,
         'apk': info.apk,
-        'route': route.host,
+        'url': source.apkUri(info.apk).toString(),
       });
   static Future<void> cancel(UpdateInfo info) =>
       _invoke('cancelUpdate', {'sha256': info.sha256});
@@ -92,8 +93,6 @@ abstract final class ApkInstaller {
   /// Completion only acknowledges that Android opened the installer.
   static Future<void> install(UpdateInfo info) =>
       _invoke('installApk', {'sha256': info.sha256});
-
-  static Future<void> openWebsite() => _invoke('openUpdateWebsite');
 
   static Future<bool> isInstalled(UpdateInfo info) async {
     final service = UpdateService();

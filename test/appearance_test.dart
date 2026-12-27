@@ -3,12 +3,12 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/core/storage/settings_store.dart';
-import 'package:newclass/features/settings/settings_screen.dart';
-import 'package:newclass/features/settings/widget_preferences.dart';
-import 'package:newclass/theme/app_theme.dart';
-import 'package:newclass/theme/appearance.dart';
-import 'package:newclass/theme/palette.dart';
+import 'package:anxinclass/core/storage/settings_store.dart';
+import 'package:anxinclass/features/settings/settings_screen.dart';
+import 'package:anxinclass/features/settings/widget_preferences.dart';
+import 'package:anxinclass/theme/app_theme.dart';
+import 'package:anxinclass/theme/appearance.dart';
+import 'package:anxinclass/theme/palette.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 

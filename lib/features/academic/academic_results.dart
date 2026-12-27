@@ -9,7 +9,7 @@ String _stamp(DateTime instant) =>
 String _examTime(Exam exam) {
   final start = exam.start;
   final end = exam.end;
-  if (start == null) return exam.examTime.isEmpty ? '考试时间待定' : exam.examTime;
+  if (start == null) return exam.examTime.isEmpty ? '成绩待公布' : exam.examTime;
   if (end == null) return _stamp(start);
   final sameDay = DateUtils.isSameDay(_beijing(start), _beijing(end));
   final until = sameDay
@@ -22,18 +22,18 @@ List<Widget> _examResults(ExamData? data, bool busy) {
   if (data == null) {
     return [
       if (busy)
-        const LoadingPlaceholder(label: '正在查询考试安排')
+        const LoadingPlaceholder(label: '正在查询成绩')
       else
-        const Text('该学期暂无考试缓存，请点击“查询考试”。'),
+        const Text('该学期暂无成绩缓存，请点击“查询成绩”。'),
     ];
   }
   return [
     SectionLabel(
       text: AcademicTerm.label(data.semester),
-      trailing: Text('共 ${data.exams.length} 场'),
+      trailing: Text('共 ${data.exams.length} 门'),
     ),
     const SizedBox(height: 10),
-    if (data.exams.isEmpty) const Text('本次查询暂无期初、期中或期末考试安排。'),
+    if (data.exams.isEmpty) const Text('本次查询暂未返回成绩。'),
     ..._examCards(data.exams),
   ];
 }
@@ -61,18 +61,14 @@ class _ExamCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final room = [
-      exam.examCampus,
-      exam.room,
-    ].where((s) => s.isNotEmpty).join(' · ');
     final details = [
       ('课程代码', exam.courseCode),
-      ('教师', exam.teacher),
-      ('开课校区', exam.campus),
-      ('考试校区', exam.examCampus),
-      ('考试场次', exam.session),
-      ('准考证号', exam.admissionNo),
-      ('备注', exam.note),
+      ('任课教师', exam.teacher),
+      ('课程类别', exam.type),
+      ('学分', exam.admissionNo),
+      ('修读性质', exam.session),
+      ('考核方式', exam.examTime),
+      ('开课单位', exam.note),
     ];
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -84,7 +80,7 @@ class _ExamCard extends StatelessWidget {
             Row(
               children: [
                 StatusBadge(
-                  label: exam.type.isEmpty ? '考试' : exam.type,
+                  label: exam.type.isEmpty ? '课程' : exam.type,
                   background: colors.primaryContainer,
                   foreground: colors.onPrimaryContainer,
                 ),
@@ -99,26 +95,19 @@ class _ExamCard extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             Text(
-              _examTime(exam),
-              style: theme.textTheme.titleMedium?.copyWith(
+              '成绩  ${exam.score.isEmpty ? '待公布' : exam.score}',
+              style: theme.textTheme.headlineSmall?.copyWith(
                 color: colors.primary,
+                fontWeight: FontWeight.w700,
               ),
             ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 18,
-              runSpacing: 4,
-              children: [
-                Text('考场  ${room.isEmpty ? '待定' : room}'),
-                Text(
-                  '座位号  ${exam.seat.isEmpty ? '暂无，可手动刷新确认' : exam.seat}',
-                  style: theme.textTheme.titleSmall,
-                ),
-              ],
-            ),
+            if (exam.admissionNo.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text('学分  ${exam.admissionNo}', style: theme.textTheme.titleSmall),
+            ],
             if (details.any((item) => item.$2.isNotEmpty))
               ExpansionTile(
-                title: const Text('考试详情'),
+                title: const Text('课程详情'),
                 tilePadding: EdgeInsets.zero,
                 expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [

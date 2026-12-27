@@ -3,14 +3,15 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:newclass/core/update/apk_installer.dart';
-import 'package:newclass/core/update/update_settings.dart';
-import 'package:newclass/features/update/update_dialog.dart';
-import 'package:newclass/features/update/update_preferences.dart';
+import 'package:anxinclass/core/update/apk_installer.dart';
+import 'package:anxinclass/core/update/update_settings.dart';
+import 'package:anxinclass/core/update/update_source.dart';
+import 'package:anxinclass/features/update/update_dialog.dart';
+import 'package:anxinclass/features/update/update_preferences.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:newclass/data/update_service.dart';
+import 'package:anxinclass/data/update_service.dart';
 
 Map<String, dynamic> _payload({
   int code = 12,
@@ -31,7 +32,9 @@ Future<void> _showTask(
   Map<String, dynamic> task,
   Future<Object?> Function(MethodCall) handler,
 ) async {
-  SharedPreferences.setMockInitialValues({});
+  SharedPreferences.setMockInitialValues({
+    'update.repository': 'example/anxinclass',
+  });
   const channel = MethodChannel('newclass/native');
   final messenger = tester.binding.defaultBinaryMessenger;
   messenger.setMockMethodCallHandler(channel, handler);
@@ -312,6 +315,7 @@ void main() {
     (tester) async {
       SharedPreferences.setMockInitialValues({
         'update.route': 'v6.gh-proxy.org',
+        'update.repository': 'example/anxinclass',
         'update.release': jsonEncode(_payload()),
       });
       const channel = MethodChannel('newclass/native');
@@ -336,7 +340,11 @@ void main() {
             return null;
           case 'startUpdate':
             starts++;
-            expect(call.arguments['route'], 'v6.gh-proxy.org');
+            expect(
+              call.arguments['url'],
+              'https://github.com/example/anxinclass/releases/download/latest/newclass.apk',
+            );
+            expect(call.arguments.containsKey('route'), isFalse);
             expect(call.arguments['sha256'], 'a' * 64);
             state = 'queued';
             return null;
@@ -458,7 +466,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('unreadable signatures allow only explicit fixed-site fallback', (
+  testWidgets('unreadable signatures never launch installer or browser fallback', (
     tester,
   ) async {
     final task = {
@@ -470,8 +478,11 @@ void main() {
     final calls = <String>[];
     await _showTask(tester, task, (call) async {
       calls.add(call.method);
-      if (call.method == 'openUpdateWebsite') {
-        expect(call.arguments, isNull);
+      if (call.method == 'startUpdate') {
+        expect(
+          call.arguments['url'],
+          'https://github.com/example/anxinclass/releases/download/latest/newclass.apk',
+        );
         return null;
       }
       if (call.method == 'appVersion') return {'code': 13, 'name': '1.0.3'};
@@ -480,31 +491,27 @@ void main() {
     });
     expect(calls, isEmpty);
     expect(find.text('立即安装'), findsNothing);
-    await tester.tap(find.text('用浏览器打开官网下载页'));
+    expect(find.text('用浏览器打开官网下载页'), findsNothing);
+    await tester.tap(find.text('重试下载'));
     await tester.pumpAndSettle();
-    expect(calls, ['openUpdateWebsite']);
-    expect(find.text('更新已完成'), findsNothing);
-    await _resume(tester);
-    expect(find.text('更新已完成'), findsOneWidget);
-    await tester.tap(find.text('关闭'));
+    expect(calls, ['startUpdate', 'updateStatus']);
+    expect(calls, isNot(contains('installApk')));
+    expect(find.text('下载更新'), findsOneWidget);
+    await tester.tap(find.text('稍后'));
     await tester.pumpAndSettle();
   });
 
   testWidgets(
-    'offline metadata failure offers a browser action without a task',
+    'offline metadata failure reports the source without opening a browser',
     (tester) async {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({
+        'update.repository': 'example/anxinclass',
+      });
       const channel = MethodChannel('newclass/native');
       final messenger = tester.binding.defaultBinaryMessenger;
-      var launches = 0;
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == 'updateStatus') return null;
         if (call.method == 'appVersion') return {'code': 10, 'name': '1.0.0'};
-        if (call.method == 'openUpdateWebsite') {
-          launches++;
-          expect(call.arguments, isNull);
-          throw PlatformException(code: 'browser', message: '无法打开官网');
-        }
         fail('Unexpected ${call.method}');
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -514,13 +521,13 @@ void main() {
         () => MockClient((_) async => throw http.ClientException('offline')),
       );
       await tester.pumpAndSettle();
-      expect(find.text('官网下载'), findsOneWidget);
       await check;
-      expect(launches, 0);
-      await tester.tap(find.text('官网下载'));
-      await tester.pumpAndSettle();
-      expect(launches, 1);
-      expect(find.text('无法打开官网'), findsOneWidget);
+      expect(find.text('官网下载'), findsNothing);
+      expect(find.text('用浏览器打开官网下载页'), findsNothing);
+      expect(
+        find.text('无法检查更新，请检查网络、代理或更新源（example/anxinclass）'),
+        findsOneWidget,
+      );
     },
   );
 
@@ -569,11 +576,244 @@ void main() {
     });
   }
 
+  group('GitHub repository update source', () {
+    test('accepts only explicit owner/repo pairs', () {
+      expect(UpdateSource.isValidRepository('example/anxinclass'), isTrue);
+      expect(UpdateSource.isValidRepository('a-1/release.v2_rc'), isTrue);
+      for (final invalid in [
+        '',
+        'example',
+        'example/anxinclass/extra',
+        'https://github.com/example/anxinclass',
+        'example/..',
+        'example/notes..old',
+        'example/anxinclass?tab=readme',
+        '-example/anxinclass',
+        'example/-anxinclass',
+        'example/anxin class',
+      ]) {
+        expect(
+          UpdateSource.isValidRepository(invalid),
+          isFalse,
+          reason: invalid,
+        );
+      }
+    });
+
+    test('builds rolling-release URLs on github.com only', () {
+      const source = UpdateSource('example/anxinclass');
+      expect(
+        source.metadataUri.toString(),
+        'https://github.com/example/anxinclass/releases/download/latest/version.json',
+      );
+      expect(
+        source.apkUri('newclass.apk').toString(),
+        'https://github.com/example/anxinclass/releases/download/latest/newclass.apk',
+      );
+      expect(() => source.apkUri('../other.apk'), throwsArgumentError);
+    });
+
+    test('persists a trimmed repository and keeps the old value on errors', () async {
+      SharedPreferences.setMockInitialValues({});
+      final settings = await UpdateSettings.load();
+      expect(settings.source, isNull);
+      await settings.selectRepository('  example/anxinclass  ');
+      expect(settings.repository, 'example/anxinclass');
+      expect(settings.source!.apkUri('newclass.apk').host, 'github.com');
+      await expectLater(
+        settings.selectRepository('not a repository'),
+        throwsA(
+          isA<UpdateException>().having(
+            (error) => error.message,
+            'message',
+            '仓库格式应为 owner/repo',
+          ),
+        ),
+      );
+      expect(settings.repository, 'example/anxinclass');
+      await settings.selectRepository('');
+      expect(settings.source, isNull);
+    });
+
+    test('reads metadata directly from the configured GitHub repository', () async {
+      SharedPreferences.setMockInitialValues({});
+      final service = UpdateService(
+        client: MockClient((request) async {
+          expect(request.method, 'GET');
+          expect(request.url.host, 'github.com');
+          expect(
+            request.url.path,
+            '/example/anxinclass/releases/download/latest/version.json',
+          );
+          expect(request.url.queryParameters, contains('_t'));
+          return http.Response(
+            jsonEncode(_payload()),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+      );
+      try {
+        final info = await service.fetchLatestFrom(
+          const UpdateSource('example/anxinclass'),
+        );
+        expect(info.versionCode, 12);
+        expect(info.sha256, 'a' * 64);
+      } finally {
+        service.close();
+      }
+    });
+
+    test('rejects a rollback or changed digest for the cached version', () async {
+      final cached = UpdateInfo.fromJson(
+        _payload(code: 13, versionName: '1.0.3'),
+      );
+      final source = const UpdateSource('example/anxinclass');
+      Future<UpdateInfo> fetch(Map<String, dynamic> latest, UpdateInfo old) {
+        final service = UpdateService(
+          client: MockClient(
+            (_) async => http.Response(jsonEncode(latest), 200),
+          ),
+        );
+        return service
+            .fetchLatestFrom(source, cached: old)
+            .whenComplete(service.close);
+      }
+
+      for (final latest in [
+        _payload(),
+        {..._payload(code: 13, versionName: '1.0.3'), 'sha256': 'b' * 64},
+      ]) {
+        await expectLater(
+          fetch(latest, cached),
+          throwsA(
+            isA<UpdateException>().having(
+              (error) => error.message,
+              'message',
+              '更新源返回的版本与当前记录不一致',
+            ),
+          ),
+        );
+      }
+    });
+
+    testWidgets('saves and clears the repository in update settings', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      await tester.pumpWidget(const MaterialApp(home: UpdateSettingsPage()));
+      await tester.pumpAndSettle();
+      expect(find.text('应用更新'), findsOneWidget);
+      expect(find.text('未配置，点按填写 GitHub 仓库'), findsOneWidget);
+      await tester.tap(find.text('更新源'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'bad source');
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(find.text('格式应为 owner/repo，例如 your-name/anxinclass'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '  example/anxinclass  ');
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('update.repository'), 'example/anxinclass');
+      expect(find.text('example/anxinclass'), findsOneWidget);
+      await tester.tap(find.text('更新源'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '');
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(prefs.getString('update.repository'), isNull);
+      expect(find.text('未配置，点按填写 GitHub 仓库'), findsOneWidget);
+    });
+
+    testWidgets('automatic checks download a newer build without installing it', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        'update.repository': 'example/anxinclass',
+      });
+      final calls = <MethodCall>[];
+      MethodCall? startCall;
+      var queued = false;
+      const channel = MethodChannel('newclass/native');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        switch (call.method) {
+          case 'updateStatus':
+            return queued
+                ? {
+                    ..._payload(),
+                    'state': 'queued',
+                    'received': 0,
+                  }
+                : null;
+          case 'appVersion':
+            return {'code': 10, 'name': '1.0.0'};
+          case 'startUpdate':
+            startCall = call;
+            queued = true;
+            return null;
+          default:
+            fail('Unexpected ${call.method}');
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: UpdatePreferences())),
+      );
+      await tester.pumpAndSettle();
+      var metadataRequests = 0;
+      Uri? requestedMetadata;
+      final checking = http.runWithClient(
+        () => checkAutomaticUpdate(
+          tester.element(find.byType(UpdatePreferences)),
+        ),
+        () => MockClient((request) async {
+          metadataRequests++;
+          requestedMetadata = request.url;
+          return http.Response(
+            jsonEncode(_payload()),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+      );
+      await tester.pumpAndSettle();
+      expect(metadataRequests, 1);
+      expect(requestedMetadata?.host, 'github.com');
+      expect(
+        requestedMetadata?.path,
+        '/example/anxinclass/releases/download/latest/version.json',
+      );
+      expect(
+        startCall?.arguments['url'],
+        'https://github.com/example/anxinclass/releases/download/latest/newclass.apk',
+      );
+      expect(startCall?.arguments['sha256'], 'a' * 64);
+      expect(startCall?.arguments['size'], 84 << 20);
+      expect(find.text('发现新版本'), findsOneWidget);
+      expect(find.text('1.0.2'), findsOneWidget);
+      expect(find.textContaining('等待网络或系统调度'), findsOneWidget);
+      expect(calls.map((call) => call.method), [
+        'updateStatus',
+        'appVersion',
+        'startUpdate',
+        'updateStatus',
+      ]);
+      expect(calls.where((call) => call.method == 'installApk'), isEmpty);
+      await tester.tap(find.text('后台下载'));
+      await tester.pumpAndSettle();
+      await checking;
+    });
+  });
+
   testWidgets(
     'update center opens offline even with automatic checks off and never installs unprompted',
     (tester) async {
       SharedPreferences.setMockInitialValues({
         'update.automatic': false,
+        'update.repository': 'example/anxinclass',
         'update.skipped': 12,
         'update.release': jsonEncode(_payload()),
       });

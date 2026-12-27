@@ -1,14 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/core/models/course.dart';
-import 'package:newclass/core/models/electricity_balance.dart';
-import 'package:newclass/core/models/schedule_data.dart';
-import 'package:newclass/core/storage/settings_store.dart';
-import 'package:newclass/features/briefing/briefing.dart';
-import 'package:newclass/features/calendar/campus_calendar.dart';
-import 'package:newclass/features/tasks/task_model.dart';
-import 'package:newclass/features/tasks/task_store.dart';
-import 'package:newclass/features/weather/weather_service.dart';
+import 'package:anxinclass/core/models/course.dart';
+import 'package:anxinclass/core/models/electricity_balance.dart';
+import 'package:anxinclass/core/models/schedule_data.dart';
+import 'package:anxinclass/core/storage/settings_store.dart';
+import 'package:anxinclass/features/briefing/briefing.dart';
+import 'package:anxinclass/features/calendar/campus_calendar.dart';
+import 'package:anxinclass/features/tasks/task_model.dart';
+import 'package:anxinclass/features/tasks/task_store.dart';
+import 'package:anxinclass/features/weather/weather_service.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 

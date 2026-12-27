@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/app_version.dart';
+import '../core/update/update_source.dart';
 
 export '../core/app_version.dart' show InstalledVersion;
 
@@ -266,6 +267,40 @@ class UpdateService {
       }
       return info;
     });
+  }
+
+  /// Reads the latest rolling release directly from GitHub and checks its
+  /// version/size/digest metadata for consistency with a cached release.
+  Future<UpdateInfo> fetchLatestFrom(
+    UpdateSource source, {
+    int minimumCode = 0,
+    UpdateInfo? cached,
+  }) async {
+    if (AppVersion.isIOS) throw const UpdateException('iOS 不支持 Android 更新');
+    final abort = Completer<void>();
+    try {
+      final body = await _read(
+        source.metadataUri,
+        abort.future,
+      ).timeout(timeout);
+      final info = UpdateInfo.fromJson(
+        jsonDecode(body) as Map<String, dynamic>,
+      );
+      if (info.versionCode < minimumCode ||
+          (cached != null &&
+              (info.versionCode < cached.versionCode ||
+                  (info.versionCode == cached.versionCode &&
+                      !info.samePackage(cached))))) {
+        throw const UpdateException('更新源返回的版本与当前记录不一致');
+      }
+      return info;
+    } on UpdateException {
+      rethrow;
+    } on Object {
+      throw UpdateException('无法检查更新，请检查网络、代理或更新源（${source.repository}）');
+    } finally {
+      abort.complete();
+    }
   }
 
   Future<T> _fetch<T extends Object>(

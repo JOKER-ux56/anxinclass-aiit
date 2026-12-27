@@ -2,9 +2,9 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/features/calendar/calendar_data.dart';
-import 'package:newclass/features/calendar/calendar_store.dart';
-import 'package:newclass/features/calendar/campus_calendar.dart';
+import 'package:anxinclass/features/calendar/calendar_data.dart';
+import 'package:anxinclass/features/calendar/calendar_store.dart';
+import 'package:anxinclass/features/calendar/campus_calendar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 String feed({int day = 1}) => jsonEncode({

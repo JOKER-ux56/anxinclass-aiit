@@ -5,10 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/core/app_version.dart';
-import 'package:newclass/core/update/update_settings.dart';
-import 'package:newclass/data/update_service.dart';
-import 'package:newclass/features/update/update_preferences.dart';
+import 'package:anxinclass/core/app_version.dart';
+import 'package:anxinclass/core/update/update_settings.dart';
+import 'package:anxinclass/data/update_service.dart';
+import 'package:anxinclass/features/update/update_preferences.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _manifest =

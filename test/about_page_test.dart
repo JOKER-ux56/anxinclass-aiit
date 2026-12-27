@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/features/settings/about_page.dart';
+import 'package:anxinclass/features/settings/about_page.dart';
 
 void main() {
   const channel = MethodChannel('newclass/native');

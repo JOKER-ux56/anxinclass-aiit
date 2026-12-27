@@ -16,12 +16,11 @@ import '../backup/backup.dart';
 import '../schedule/cat_profile.dart';
 import '../schedule/home_layout.dart';
 import '../schedule/schedule_preferences.dart';
-import '../wallpaper/wallpaper.dart';
 import '../update/update_preferences.dart';
+import '../wallpaper/wallpaper.dart';
 import 'diagnostics.dart';
 import 'cache_management.dart';
 import 'diagnostic_report.dart';
-import 'usage_preferences.dart';
 import 'widget_preferences.dart';
 import 'about_page.dart';
 
@@ -77,16 +76,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 22),
           _SettingsPanel(
-            title: '住宿与学期',
+            title: '学期',
             children: [
-              _SettingsRow(
-                icon: Icons.meeting_room_outlined,
-                accent: scheme.tertiary,
-                label: '宿舍房间号',
-                value: store.roomNo,
-                onTap: () => _editRoom(context, store),
-              ),
-              separator,
               _SettingsRow(
                 icon: Icons.calendar_today_outlined,
                 accent: scheme.secondary,
@@ -197,44 +188,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          const Card(
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                HapticFeedbackTile(),
-                Divider(indent: 16, endIndent: 16),
-                UsagePreferences(),
-              ],
-            ),
-          ),
-          const SizedBox(height: 22),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 4),
-            child: SectionLabel(text: '桌面组件'),
-          ),
-          const SizedBox(height: 12),
-          if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) ...[
-            _WidgetPreviews(
-              onScheduleTap: () => _pinWidget(context, schedule: true),
-              onElectricityTap: () => _pinWidget(context, schedule: false),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                for (final tasks in [true, false])
-                  FilledButton.tonalIcon(
-                    onPressed: () => _pinWidget(context, tasks: tasks),
-                    icon: const Icon(Icons.add_rounded),
-                    label: Text(tasks ? '作业与待办' : '校历倒计时'),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-          ],
-          const WidgetPreferences(),
           const SizedBox(height: 22),
           _SettingsPanel(
             title: '应用版本',
@@ -242,23 +195,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
               FutureBuilder<String>(
                 future: _versionLabel,
                 builder: (context, snapshot) => _SettingsRow(
-                  icon: Icons.system_update_alt_rounded,
-                  label: '检查更新',
+                  icon: Icons.info_outline_rounded,
+                  label: '当前版本',
                   value: snapshot.data ?? 'newclass',
-                  onTap: () => openUpdateCenter(context),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(builder: (_) => const AboutPage()),
+                  ),
+                ),
+              ),
+              separator,
+              _SettingsRow(
+                icon: Icons.system_update_alt_rounded,
+                label: '应用更新',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const UpdateSettingsPage(),
+                  ),
                 ),
               ),
               separator,
               _SettingsRow(
                 icon: Icons.info_outline_rounded,
-                label: '关于 NewClass',
-                value: '作者 · adnogpu',
+                label: '关于安小信课表',
+                value: '开源项目改编',
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute<void>(builder: (_) => const AboutPage()),
                 ),
               ),
-              const UpdatePreferences(),
             ],
           ),
         ],

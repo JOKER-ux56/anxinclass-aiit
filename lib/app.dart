@@ -6,31 +6,27 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
-import 'core/background/background_tasks.dart';
 import 'core/usage_tracker.dart';
 import 'core/ui/app_ui.dart' show AppHaptics;
 import 'features/schedule/cat_profile.dart';
+import 'features/update/update_preferences.dart';
 import 'core/schedule/sync_window.dart';
 import 'core/storage/settings_store.dart';
 import 'core/widgets/widget_bridge.dart';
 import 'core/widgets/widget_data.dart';
 import 'data/electricity_service.dart';
 import 'data/academic_service.dart';
+import 'data/exam_schedule_service.dart';
 import 'data/exam_refresh.dart';
 import 'data/schedule_service.dart';
-import 'features/calendar/campus_calendar.dart';
 import 'features/tasks/tasks.dart';
 import 'features/schedule/insights.dart';
-import 'features/weather/weather_service.dart';
 import 'theme/app_background.dart';
 import 'theme/appearance.dart';
-import 'features/campus/campus_screen.dart';
 import 'features/schedule/schedule_screen.dart';
 import 'features/settings/settings_screen.dart';
-import 'features/settings/usage_preferences.dart';
 import 'features/setup/setup_screen.dart';
 import 'features/study/study_screen.dart';
-import 'features/update/update_preferences.dart';
 import 'theme/app_theme.dart';
 import 'theme/liquid_glass.dart';
 import 'theme/liquid_navigation.dart';
@@ -61,20 +57,21 @@ class NewClassApp extends StatefulWidget {
   State<NewClassApp> createState() => _NewClassAppState();
 }
 
-enum _MainTab { today, week, study, campus, settings }
+enum _MainTab { today, week, study, settings }
 
-typedef _Destination = ({_MainTab main, CampusTab campus});
+typedef _Destination = ({_MainTab main});
 
 class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
-  final _destination = ValueNotifier<_Destination>((
-    main: _MainTab.today,
-    campus: CampusTab.overview,
-  ));
+  final _destination = ValueNotifier<_Destination>((main: _MainTab.today));
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   StreamSubscription<Uri?>? _widgetClickSubscription;
 
   final _taskShares = TaskShareReceiver();
   late final _academic = AcademicService(
+    store: widget.store,
+    clock: widget.now,
+  );
+  late final _examSchedules = ExamScheduleService(
     store: widget.store,
     clock: widget.now,
   );
@@ -93,8 +90,6 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     if (!widget.enablePlatformServices) return;
     _lastRevision = null;
     _onIdentityChanged();
-    unawaited(refreshCalendar().catchError((_) {}));
-    unawaited(refreshWeatherIfNeeded().catchError((_) {}));
   }
 
   @override
@@ -106,13 +101,11 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (_mobile) {
-          _updateUsage(
-            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
-          );
           unawaited(syncWidgetPalette());
         }
         _refreshPlanner();
         unawaited(_initPlatform());
+        _checkForUpdates();
       });
     }
   }
@@ -147,21 +140,18 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
       }
     } catch (_) {}
     try {
-      await initBackgroundRefresh();
-    } catch (_) {}
-    try {
       await widget.store.reloadCaches(publish: true);
     } catch (_) {}
     if (widget.store.isConfigured) {
       _refreshScheduleSilently(reload: false);
-      final context = _navigatorKey.currentState?.overlay?.context;
-      if (!_openedFromShortcut &&
-          !_taskShares.busy &&
-          context != null &&
-          context.mounted) {
-        await checkAutomaticUpdate(context).catchError((_) {});
-      }
     }
+  }
+
+  void _checkForUpdates() {
+    if (!widget.enablePlatformServices || !_mobile) return;
+    final context = _navigatorKey.currentContext;
+    if (context == null || !context.mounted) return;
+    unawaited(checkAutomaticUpdate(context));
   }
 
   void _armMorningSync() {
@@ -198,27 +188,12 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     );
   }
 
-  bool _usageNoticeQueued = false;
-
-  void _updateUsage(bool visible) {
-    final tracker = widget.usage;
-    if (tracker == null) return;
-    tracker.foreground(visible);
-    if (!visible || _usageNoticeQueued || !tracker.needsNotice) return;
-    final context = _navigatorKey.currentState?.overlay?.context;
-    if (context == null || !context.mounted) return;
-    _usageNoticeQueued = true;
-    showUsageNotice(ScaffoldMessenger.of(context), tracker);
-  }
-
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_mobile && widget.enablePlatformServices) {
-      _updateUsage(state == AppLifecycleState.resumed);
-    }
     if (state == AppLifecycleState.resumed) {
       _refreshPlanner();
       _refreshScheduleSilently();
+      _checkForUpdates();
     }
   }
 
@@ -227,24 +202,14 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     _openedFromShortcut = true;
     final previous = _destination.value;
     _destination.value = switch (uri!.host) {
-      'electricity' => (main: _MainTab.campus, campus: CampusTab.electricity),
-      'schedule' || 'cat' => (main: _MainTab.today, campus: previous.campus),
-      'identity' => (main: _MainTab.campus, campus: CampusTab.identity),
-      'study' => (main: _MainTab.study, campus: previous.campus),
-      'week' => (main: _MainTab.week, campus: previous.campus),
-      'pickup' => (main: _MainTab.campus, campus: CampusTab.pickup),
-      'settings' ||
-      'update' => (main: _MainTab.settings, campus: previous.campus),
+      'schedule' || 'cat' => (main: _MainTab.today),
+      'study' => (main: _MainTab.study),
+      'week' => (main: _MainTab.week),
+      'settings' => (main: _MainTab.settings),
       _ => previous,
     };
     if (!widget.store.isConfigured) return;
-    if (const {
-      'calendar',
-      'changes',
-      'tasks',
-      'update',
-      'cat',
-    }.contains(uri.host)) {
+    if (const {'changes', 'tasks', 'cat'}.contains(uri.host)) {
       unawaited(_openPlanner(uri.host));
     }
   }
@@ -253,15 +218,9 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     await widget.store.reloadCaches();
     final navigator = _navigatorKey.currentState;
     if (!mounted || navigator == null || !widget.store.isConfigured) return;
-    final overlay = navigator.overlay;
-    if (host == 'update') {
-      if (overlay != null) await openUpdateCenter(overlay.context);
-      return;
-    }
     await navigator.push(
       MaterialPageRoute<void>(
         builder: (_) => switch (host) {
-          'calendar' => const CalendarPage(),
           'changes' => const ChangesPage(),
           'cat' => const CatProfilePage(),
           _ => const TasksPage(),
@@ -276,12 +235,12 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     _morningSync?.cancel();
     widget.store.removeListener(_onIdentityChanged);
     _taskShares.dispose();
-    widget.usage?.foreground(false);
     _widgetClickSubscription?.cancel();
     if (_ios && widget.enablePlatformServices) {
       _launch.setMethodCallHandler(null);
     }
     _academic.dispose();
+    _examSchedules.dispose();
     _destination.dispose();
     super.dispose();
   }
@@ -290,18 +249,19 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        if (_mobile && widget.usage != null)
-          ChangeNotifierProvider<UsageTracker>.value(value: widget.usage!),
         ChangeNotifierProvider<SettingsStore>.value(value: widget.store),
         Provider<ElectricityService>.value(value: widget.electricityService),
         ChangeNotifierProvider<AcademicService>.value(value: _academic),
+        ChangeNotifierProvider<ExamScheduleService>.value(
+          value: _examSchedules,
+        ),
         Provider<ScheduleService>.value(value: widget.scheduleService),
         Provider<WidgetPublisher>.value(value: widget.widgets),
       ],
       child: ValueListenableBuilder<String>(
         valueListenable: appPalette,
         builder: (_, palette, _) => MaterialApp(
-          title: 'newclass',
+          title: '安小信课表',
           debugShowCheckedModeBanner: false,
           navigatorKey: _navigatorKey,
           theme: AppTheme.light(palette),

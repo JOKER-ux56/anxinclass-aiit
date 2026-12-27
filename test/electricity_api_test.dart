@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:newclass/data/electricity_api.dart';
+import 'package:anxinclass/data/electricity_api.dart';
 
 const _base = 'https://example.test/epay/wxpage/wanxiao';
 

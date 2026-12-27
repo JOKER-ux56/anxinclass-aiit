@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/app_version.dart' show AppVersion;
 import '../../core/update/apk_installer.dart';
 import '../../core/update/update_settings.dart';
+import '../../core/update/update_source.dart';
 import '../../data/update_service.dart';
 import 'update_dialog.dart';
 
@@ -37,9 +38,25 @@ Future<void> checkAutomaticUpdate(BuildContext context) async {
     final settings = await UpdateSettings.load();
     if (!settings.automatic || task?.active == true) return;
     final current = await service.currentVersion();
-    final info = task?.ready == true
-        ? _taskInfo(task!, settings)
-        : await settings.fetch(service, current);
+    UpdateInfo info;
+    UpdateDownload? download = task;
+    String? warning;
+    if (task?.ready == true) {
+      info = _taskInfo(task!, settings);
+    } else if (task != null && task.state == 'failed') {
+      info = _taskInfo(task, settings);
+    } else {
+      info = await settings.fetch(service, current);
+      if (request != _manualRequest || !context.mounted) return;
+      try {
+        await ApkInstaller.start(info, settings.source!);
+        download = await ApkInstaller.status();
+      } on Object catch (error) {
+        warning =
+            '自动下载未能启动：${error is UpdateException ? error.message : '请稍后重试'}';
+      }
+      if (request != _manualRequest || !context.mounted) return;
+    }
     if (request != _manualRequest ||
         !context.mounted ||
         updateDialogOpen ||
@@ -50,7 +67,8 @@ Future<void> checkAutomaticUpdate(BuildContext context) async {
     await showUpdateDialog(
       context,
       info.forUpgradeFrom(current.name),
-      download: task,
+      download: download,
+      warning: warning,
     );
   } catch (_) {
     // Startup checks are best effort. Manual checks report failures.
@@ -74,7 +92,6 @@ Future<void> _open(BuildContext context, {required bool history}) async {
   final request = ++_manualRequest;
   final messenger = ScaffoldMessenger.maybeOf(context);
   final service = UpdateService();
-  var offerWebsite = false;
   try {
     final settings = await UpdateSettings.load();
     if (AppVersion.isIOS) {
@@ -102,6 +119,7 @@ Future<void> _open(BuildContext context, {required bool history}) async {
     final task = await ApkInstaller.status();
     final current = await service.currentVersion();
     if (!context.mounted || request != _manualRequest) return;
+    final settingsSource = settings.source;
     if (!history && task != null && (task.active || task.ready)) {
       await showUpdateDialog(
         context,
@@ -116,12 +134,16 @@ Future<void> _open(BuildContext context, {required bool history}) async {
       messenger?.showSnackBar(const SnackBar(content: Text('正在检查更新…')));
       try {
         // Locally installed builds can be ahead of the published changelog.
-        info = history
-            ? await service.fetchLatest(route: settings.route)
-            : await settings.fetch(service, current);
+        if (history) {
+          if (settingsSource == null) {
+            throw const UpdateException('尚未配置更新源，请填写 GitHub 仓库（owner/repo）');
+          }
+          info = await service.fetchLatestFrom(settingsSource);
+        } else {
+          info = await settings.fetch(service, current);
+        }
       } on UpdateException catch (error) {
         if (task == null) {
-          offerWebsite = !history && ApkInstaller.supported;
           rethrow;
         }
         info = _taskInfo(task, settings);
@@ -152,28 +174,6 @@ Future<void> _open(BuildContext context, {required bool history}) async {
           content: Text(
             error is UpdateException ? error.message : '检查更新失败，请稍后重试',
           ),
-          action: offerWebsite
-              ? SnackBarAction(
-                  label: '官网下载',
-                  onPressed: () async {
-                    try {
-                      await ApkInstaller.openWebsite();
-                    } catch (error) {
-                      if (messenger.mounted) {
-                        messenger.showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              error is UpdateException
-                                  ? error.message
-                                  : '无法打开官网',
-                            ),
-                          ),
-                        );
-                      }
-                    }
-                  },
-                )
-              : null,
         ),
       );
     }
@@ -233,8 +233,12 @@ class _UpdatePreferencesState extends State<UpdatePreferences> {
         builder: (context, _, _) => Column(
           children: [
             SwitchListTile(
-              title: const Text('自动检查更新'),
-              subtitle: const Text('启动时提醒新版本，手动检查不受影响'),
+              title: Text(ApkInstaller.supported ? '自动检查并下载更新' : '自动检查更新'),
+              subtitle: Text(
+                ApkInstaller.supported
+                    ? '启动或回到应用时检查新版本并后台下载，安装前由系统确认'
+                    : '启动时提醒新版本，手动检查不受影响',
+              ),
               value: settings.automatic,
               onChanged: settings.setAutomatic,
             ),
@@ -244,12 +248,20 @@ class _UpdatePreferencesState extends State<UpdatePreferences> {
                 subtitle: const Text('点按恢复提醒'),
                 onTap: () => settings.skip(null),
               ),
-            ListTile(
-              title: const Text('更新线路'),
-              subtitle: Text(settings.route.label),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () => chooseUpdateRoute(context, settings),
-            ),
+            if (ApkInstaller.supported)
+              ListTile(
+                title: const Text('更新源'),
+                subtitle: Text(_sourceLabel(settings)),
+                trailing: const Icon(Icons.edit_outlined),
+                onTap: () => _editSource(settings),
+              )
+            else
+              ListTile(
+                title: const Text('更新线路'),
+                subtitle: Text(settings.route.label),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => chooseUpdateRoute(context, settings),
+              ),
             ListTile(
               title: const Text('完整更新历史'),
               trailing: const Icon(Icons.history_rounded),
@@ -265,5 +277,138 @@ class _UpdatePreferencesState extends State<UpdatePreferences> {
         ),
       );
     },
+  );
+
+  String _sourceLabel(UpdateSettings settings) {
+    final repository = settings.repository;
+    if (repository == null) return '未配置，点按填写 GitHub 仓库';
+    return settings.repositoryOverride == null
+        ? '$repository · 内置'
+        : repository;
+  }
+
+  Future<void> _editSource(UpdateSettings settings) async {
+    final value = await showDialog<String>(
+      context: context,
+      builder: (_) => _RepositoryDialog(
+        initial: settings.repository ?? '',
+        builtIn: UpdateSource.builtIn?.repository,
+      ),
+    );
+    if (value == null || !mounted) return;
+    String message;
+    try {
+      await settings.selectRepository(value.isEmpty ? null : value);
+      message = value.isEmpty ? '已清除自定义更新源' : '更新源已保存';
+    } on Object catch (error) {
+      message = error is UpdateException ? error.message : '保存更新源失败';
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+}
+
+class _RepositoryDialog extends StatefulWidget {
+  const _RepositoryDialog({required this.initial, required this.builtIn});
+  final String initial;
+  final String? builtIn;
+
+  @override
+  State<_RepositoryDialog> createState() => _RepositoryDialogState();
+}
+
+class _RepositoryDialogState extends State<_RepositoryDialog> {
+  late final _controller = TextEditingController(text: widget.initial);
+  String? _formatError;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final value = _controller.text.trim();
+    if (value.isNotEmpty && !UpdateSource.isValidRepository(value)) {
+      setState(
+        () => _formatError = '格式应为 owner/repo，例如 your-name/anxinclass',
+      );
+      return;
+    }
+    Navigator.pop(context, value);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('更新源'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          '填写发布安小信安装包的 GitHub 仓库，应用会从该仓库的 latest Release 获取更新。',
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          controller: _controller,
+          autofocus: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          keyboardType: TextInputType.url,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => _save(),
+          decoration: InputDecoration(
+            labelText: 'GitHub 仓库',
+            hintText: 'owner/repo',
+            helperText: widget.builtIn == null
+                ? '留空将清除自定义更新源'
+                : '留空使用内置源 ${widget.builtIn}',
+            helperMaxLines: 2,
+            errorText: _formatError,
+            errorMaxLines: 2,
+          ),
+          onChanged: (_) {
+            if (_formatError != null) {
+              setState(() => _formatError = null);
+            }
+          },
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      FilledButton(onPressed: _save, child: const Text('保存')),
+    ],
+  );
+}
+
+class UpdateSettingsPage extends StatelessWidget {
+  const UpdateSettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('应用更新')),
+    body: SafeArea(
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        children: [
+          Card(child: const UpdatePreferences()),
+          const SizedBox(height: 16),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: FilledButton.icon(
+              onPressed: () => openUpdateCenter(context),
+              icon: const Icon(Icons.system_update_alt_rounded),
+              label: const Text('立即检查更新'),
+            ),
+          ),
+        ],
+      ),
+    ),
   );
 }

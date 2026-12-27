@@ -5,14 +5,11 @@ import 'package:provider/provider.dart';
 
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
-import '../calendar/campus_calendar.dart';
 import '../academic/academic_page.dart';
-import '../classrooms/classrooms.dart';
-import '../friends/friends.dart';
+import '../academic/exam_schedule_page.dart';
 import '../report/semester_report.dart';
 import '../schedule/insights.dart';
 import '../schedule/schedule_preferences.dart';
-import '../search/global_search.dart';
 import '../tasks/task_store.dart';
 import '../tasks/tasks.dart';
 
@@ -51,8 +48,8 @@ class _StudyScreenState extends State<StudyScreen> {
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsStore>();
-    final tasks = TaskStore.of(settings);
     final colors = Theme.of(context).colorScheme;
+    final tasks = TaskStore.of(settings);
     final now = widget.now();
     final stats = settings.schedule == null
         ? null
@@ -108,20 +105,7 @@ class _StudyScreenState extends State<StudyScreen> {
               24 + MediaQuery.paddingOf(context).bottom,
             ),
             children: [
-              PageHeader(
-                title: '学习',
-                actions: [
-                  IconButton.filled(
-                    style: IconButton.styleFrom(
-                      backgroundColor: colors.surfaceContainerLowest,
-                      foregroundColor: colors.onSurface,
-                    ),
-                    tooltip: '全局搜索',
-                    onPressed: () => showGlobalSearch(context),
-                    icon: const Icon(Icons.search_rounded),
-                  ),
-                ],
-              ),
+              const PageHeader(title: '学习'),
               const SizedBox(height: 16),
               if (narrow)
                 Column(
@@ -148,15 +132,12 @@ class _StudyScreenState extends State<StudyScreen> {
                 spacing: wide ? 16 : 24,
                 children: [
                   for (final group in const [
-                    _Group('日程与自习', [
-                      ('考试安排', Icons.assignment_outlined, AcademicPage()),
+                    _Group('考试与日程', [
                       (
-                        '校历与倒计时',
-                        Icons.event_available_outlined,
-                        CalendarPage(),
+                        '考试安排',
+                        Icons.event_available_rounded,
+                        ExamSchedulePage(),
                       ),
-                      ('空教室查询', Icons.meeting_room_outlined, ClassroomsPage()),
-                      ('好友课表', Icons.people_outline_rounded, FriendsPage()),
                     ]),
                     _Group('课表与学期', [
                       (
@@ -288,7 +269,9 @@ class _Group extends StatelessWidget {
                     icon: icon,
                     size: 38,
                     radius: 12,
-                    background: accents[i % accents.length].withValues(alpha: .11),
+                    background: accents[i % accents.length].withValues(
+                      alpha: .11,
+                    ),
                     color: accents[i % accents.length],
                   ),
                   title: Text(label, style: theme.textTheme.titleMedium),

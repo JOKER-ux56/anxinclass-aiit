@@ -5,16 +5,13 @@ import 'package:flutter/foundation.dart';
 import '../core/models/academic_term.dart';
 import '../core/models/exam_data.dart';
 import '../core/models/schedule_data.dart';
-import '../core/schedule/sync_window.dart';
 import '../core/storage/settings_store.dart';
-import 'cookie_session.dart';
 import 'schedule_api.dart';
 
-typedef AcademicCaptcha = Future<int?> Function(
-  CaptchaChallenge challenge,
-  String? notice,
-);
+/// 保留上游回调签名；AIIT 统一身份认证不再使用验证码。
+typedef AcademicCaptcha = Future<int?> Function(CaptchaChallenge challenge, String? notice);
 
+/// AIIT 成绩与学期课表查询。缓存结构沿用 newclass，便于首页小组件、日历继续复用。
 class AcademicService extends ChangeNotifier {
   AcademicService({
     required this.store,
@@ -41,6 +38,7 @@ class AcademicService extends ChangeNotifier {
     if (live != null &&
         live.revision == store.revision &&
         live.id == cache.id &&
+        cache.data != null &&
         live.data.queriedAt.isAtSameMomentAs(cache.data!.queriedAt)) {
       return live.data;
     }
@@ -56,70 +54,39 @@ class AcademicService extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  /// Without a captcha callback, only a saved session can make a daily request.
-  /// A skipped check returns null unless today's result is already available.
-  Future<ExamData?> queryExams(
-    String semester, {
-    AcademicCaptcha? captcha,
-  }) async {
+  /// 查询成绩。传入 captcha 回调表示用户手动刷新；不传表示每日自动查询。
+  Future<ExamData?> queryExams(String semester, {AcademicCaptcha? captcha}) async {
     var changed = false;
+    final manual = captcha != null;
     final result = await _withLease<ExamData?>(semester, (lease) async {
-      if (captcha == null && lease == null) {
+      if (!manual && lease == null) {
         final cache = store.examCache(semester);
-        return SettingsStore.sameExamDay(cache.succeededAt, clock())
-            ? cachedExams(semester)
-            : null;
+        return SettingsStore.sameExamDay(cache.succeededAt, clock()) ? cachedExams(semester) : null;
       }
-      final data = await _query(
-        lease,
-        captcha,
-        (api) => api.fetchExams(semester),
-        semester,
-      );
+      final data = await _query(lease, manual, (api) => api.fetchExams(semester), semester);
       if (data != null && lease != null && !_disposed) {
-        _live[semester] = (
-          revision: lease.revision,
-          id: lease.token,
-          data: data,
-        );
+        _live[semester] = (revision: lease.revision, id: lease.token, data: data);
         changed = true;
       }
       return data;
-    }, daily: captcha == null);
+    }, daily: !manual);
     if (changed && !_disposed) notifyListeners();
     return result;
   }
 
-  Future<ScheduleData> querySchedule(
-    String semester, {
-    int? week,
-    required AcademicCaptcha captcha,
-  }) async {
+  Future<ScheduleData> querySchedule(String semester, {int? week, required AcademicCaptcha captcha}) async {
     if (week != null && (week < 1 || week > 53)) {
       throw const ScheduleException('请选择有效的教学周');
     }
-    final data = await _withLease(
+    final data = await _withLease<ScheduleData>(
       semester,
-      (lease) => _query(
-        lease,
-        captcha,
-        (api) => api.fetchTermSchedule(semester, week: week),
-        semester,
-      ),
+      (lease) => _query(lease, true, (api) => api.fetchTermSchedule(semester, week: week), semester),
     );
     return data!;
   }
 
-  // Share the timetable lease because both operations can rotate the same
-  // cookies. Claiming it reloads preferences even if another worker owns it.
-  Future<T> _withLease<T>(
-    String semester,
-    Future<T> Function(RefreshLease? lease) action, {
-    bool daily = false,
-  }) async {
-    if (!AcademicTerm.valid(semester)) {
-      throw const ScheduleException('请选择有效的学期');
-    }
+  Future<T> _withLease<T>(String semester, Future<T> Function(RefreshLease? lease) action, {bool daily = false}) async {
+    if (!AcademicTerm.valid(semester)) throw const ScheduleException('请选择有效的学期');
     final revision = store.revision;
     try {
       final lease = await store.claimRefresh(
@@ -147,67 +114,35 @@ class AcademicService extends ChangeNotifier {
 
   static const _changed = ScheduleException('账号或查询请求已更改，请重新查询');
 
-  Future<void> _check(RefreshLease lease) async {
-    if (!await store.ownsRefresh(lease) ||
-        _disposed ||
-        store.revision != lease.revision) {
-      throw _changed;
-    }
-    if (ScheduleWindow.paused(clock())) throw const SchedulePausedException();
-  }
+  ScheduleApi _createApi() => apiFactory?.call() ?? ScheduleApi();
 
-  ScheduleApi _createApi(RefreshLease lease) =>
-      apiFactory?.call() ??
-      ScheduleApi(
-        clock: clock,
-        session: CookieSession(
-          checkUri: (uri) {
-            if (_disposed || store.revision != lease.revision) throw _changed;
-            if (uri.scheme != 'https' ||
-                uri.userInfo.isNotEmpty ||
-                (uri.origin != ScheduleApi.casBase &&
-                    uri.origin != ScheduleApi.jwBase)) {
-              throw const ScheduleException('教务服务跳转异常');
-            }
-          },
-        ),
-      );
-
-  Future<T?> _query<T extends Object>(
+  Future<T> _query<T extends Object>(
     RefreshLease? lease,
-    AcademicCaptcha? captcha,
+    bool manual,
     Future<T> Function(ScheduleApi api) fetch,
     String semester,
   ) async {
-    if (ScheduleWindow.paused(clock())) throw const SchedulePausedException();
     if (lease == null) throw const ScheduleBusyException();
-    if (store.account.trim().isEmpty) {
-      if (captcha == null) return null;
-      throw const LoginException('请先在设置中填写教务账号和密码');
+    if (store.account.trim().isEmpty || store.password.isEmpty) {
+      throw const LoginException('请先在设置中填写学号和密码');
     }
-    final raw = await store.readScheduleCookies();
-    if (captcha == null && (raw == null || raw.trim().isEmpty)) return null;
-    final api = _createApi(lease);
+    if (_disposed || store.revision != lease.revision) throw _changed;
+    final api = _createApi();
     try {
-      if (raw != null) api.importCookiesJson(raw);
-      T? data;
-      if (api.hasCookies) {
-        await _check(lease);
-        if (captcha == null &&
-            !await store.markExamAttempt(lease, semester, clock())) {
-          throw _changed;
-        }
-        try {
+      final raw = await store.readScheduleCookies();
+      if (raw != null && raw.isNotEmpty) api.importCookiesJson(raw);
+      T data;
+      try {
+        if (manual || !api.hasCookies) {
+          await api.login(username: store.account, password: store.password);
+          if (manual) await _check(lease);
           data = await fetch(api);
-        } on ScheduleSessionExpiredException {
-          if (captcha == null) rethrow;
-          api.session.clearCookies();
+        } else {
+          if (!await store.markExamAttempt(lease, semester, clock())) throw _changed;
+          data = await fetch(api);
         }
-      }
-      final signedIn = data == null;
-      if (data == null) {
-        if (captcha == null) return null;
-        await _login(api, lease, captcha);
+      } on ScheduleSessionExpiredException {
+        await api.login(username: store.account, password: store.password);
         data = await fetch(api);
       }
       if ((data is ScheduleData && data.semester != semester) ||
@@ -218,7 +153,7 @@ class AcademicService extends ChangeNotifier {
           !await store.saveAcademicQuery(
             lease,
             completedAt: clock(),
-            signedIn: signedIn,
+            signedIn: true,
             cookies: api.hasCookies ? api.exportCookiesJson() : null,
             exams: data is ExamData ? data : null,
           )) {
@@ -233,33 +168,9 @@ class AcademicService extends ChangeNotifier {
     }
   }
 
-  Future<void> _login(
-    ScheduleApi api,
-    RefreshLease lease,
-    AcademicCaptcha ask,
-  ) async {
-    await _check(lease);
-    if (store.password.isEmpty) throw const LoginException('请先在设置中填写教务账号和密码');
-    String? notice;
-    for (var attempt = 0; attempt < 4; attempt++) {
-      final challenge = await api.fetchCaptcha();
-      await _check(lease);
-      final answer = await ask(challenge, notice);
-      await _check(lease);
-      if (answer == null) throw const LoginException('已取消查询');
-      try {
-        await api.login(
-          username: store.account,
-          password: store.password,
-          captchaUid: challenge.uid,
-          answer: '$answer',
-        );
-        await _check(lease);
-        return;
-      } on CaptchaRejectedException {
-        notice = '验证码错误，请重试';
-      }
+  Future<void> _check(RefreshLease lease) async {
+    if (!await store.ownsRefresh(lease) || _disposed || store.revision != lease.revision) {
+      throw _changed;
     }
-    throw const CaptchaRejectedException();
   }
 }

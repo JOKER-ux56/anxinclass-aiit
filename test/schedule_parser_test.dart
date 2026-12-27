@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:newclass/core/models/schedule_data.dart';
-import 'package:newclass/core/schedule/schedule_parser.dart';
+import 'package:anxinclass/core/models/schedule_data.dart';
+import 'package:anxinclass/core/schedule/schedule_parser.dart';
 
 const _html = r'''
 <html><body>

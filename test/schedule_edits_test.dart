@@ -2,11 +2,11 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:newclass/core/models/course.dart';
-import 'package:newclass/core/models/schedule_data.dart';
-import 'package:newclass/core/schedule/schedule_edits.dart';
-import 'package:newclass/features/schedule/schedule_export.dart';
-import 'package:newclass/features/schedule/schedule_layout.dart';
+import 'package:anxinclass/core/models/course.dart';
+import 'package:anxinclass/core/models/schedule_data.dart';
+import 'package:anxinclass/core/schedule/schedule_edits.dart';
+import 'package:anxinclass/features/schedule/schedule_export.dart';
+import 'package:anxinclass/features/schedule/schedule_layout.dart';
 
 const _lesson = Course(
   name: '实践课',

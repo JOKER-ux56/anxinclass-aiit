@@ -30,24 +30,23 @@ class AppVersion {
     try {
       if (isIOS) {
         final version = await iosBundle();
-        final edition = version.extended ? '增强版' : '标准版';
-        return 'newclass ${version.name} (${version.code}) · $edition';
+        return '安小信课表 ${version.name} (${version.code})';
       }
       if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
-        return 'newclass';
+        return '安小信课表';
       }
       final result = await _channel.invokeMapMethod<String, dynamic>(
         'appVersion',
       );
       final name = '${result?['name'] ?? ''}'.trim();
-      if (name.isEmpty) return 'newclass';
+      if (name.isEmpty) return '安小信课表';
       final code = result?['code'];
       if (code is num) {
-        return 'newclass $name (${code.toInt()})';
+        return '$name (${code.toInt()}) · 安小信课表';
       }
-      return 'newclass $name';
+      return '$name · 安小信课表';
     } catch (_) {
-      return 'newclass';
+      return '安小信课表';
     }
   }
 }

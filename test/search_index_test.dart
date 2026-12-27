@@ -1,9 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:newclass/core/models/course.dart';
-import 'package:newclass/core/models/schedule_data.dart';
-import 'package:newclass/features/calendar/calendar_data.dart';
-import 'package:newclass/features/search/search_index.dart';
-import 'package:newclass/features/tasks/task_model.dart';
+import 'package:anxinclass/core/models/course.dart';
+import 'package:anxinclass/core/models/schedule_data.dart';
+import 'package:anxinclass/features/calendar/calendar_data.dart';
+import 'package:anxinclass/features/search/search_index.dart';
+import 'package:anxinclass/features/tasks/task_model.dart';
 
 void main() {
   final first = DateTime(2026, 9, 7);

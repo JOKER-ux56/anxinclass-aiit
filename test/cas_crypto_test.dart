@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:newclass/data/cas_crypto.dart';
+import 'package:anxinclass/data/cas_crypto.dart';
 
 void main() {
   group('CasCrypto.rawRsaHex', () {

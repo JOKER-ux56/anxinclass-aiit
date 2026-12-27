@@ -2,9 +2,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/core/models/electricity_balance.dart';
-import 'package:newclass/core/storage/settings_store.dart';
-import 'package:newclass/features/campus/campus_screen.dart';
+import 'package:anxinclass/core/models/electricity_balance.dart';
+import 'package:anxinclass/core/storage/settings_store.dart';
+import 'package:anxinclass/features/campus/campus_screen.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 

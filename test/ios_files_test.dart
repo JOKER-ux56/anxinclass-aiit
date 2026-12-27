@@ -3,10 +3,10 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/core/storage/settings_store.dart';
-import 'package:newclass/features/schedule/schedule_export.dart';
-import 'package:newclass/features/tasks/task_images.dart';
-import 'package:newclass/features/wallpaper/wallpaper.dart';
+import 'package:anxinclass/core/storage/settings_store.dart';
+import 'package:anxinclass/features/schedule/schedule_export.dart';
+import 'package:anxinclass/features/tasks/task_images.dart';
+import 'package:anxinclass/features/wallpaper/wallpaper.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 

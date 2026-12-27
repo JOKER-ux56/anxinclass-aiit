@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:newclass/data/pickup_api.dart';
+import 'package:anxinclass/data/pickup_api.dart';
 
 Map<String, dynamic> _body({
   int code = 200,

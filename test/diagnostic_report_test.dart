@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/core/background/background_diagnostics.dart';
-import 'package:newclass/features/settings/diagnostic_report.dart';
+import 'package:anxinclass/core/background/background_diagnostics.dart';
+import 'package:anxinclass/features/settings/diagnostic_report.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {

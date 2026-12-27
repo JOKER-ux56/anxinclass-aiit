@@ -1,10 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:newclass/features/schedule/home_layout.dart';
-import 'package:newclass/features/schedule/campus_cat.dart';
-import 'package:newclass/core/models/course.dart';
-import 'package:newclass/core/models/schedule_data.dart';
-import 'package:newclass/core/schedule/today_agenda.dart';
+import 'package:anxinclass/features/schedule/home_layout.dart';
+import 'package:anxinclass/features/schedule/campus_cat.dart';
+import 'package:anxinclass/core/models/course.dart';
+import 'package:anxinclass/core/models/schedule_data.dart';
+import 'package:anxinclass/core/schedule/today_agenda.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {

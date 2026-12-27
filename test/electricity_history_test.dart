@@ -1,9 +1,9 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:newclass/core/models/electricity_balance.dart';
-import 'package:newclass/core/models/electricity_history.dart';
-import 'package:newclass/core/models/room_ref.dart';
+import 'package:anxinclass/core/models/electricity_balance.dart';
+import 'package:anxinclass/core/models/electricity_history.dart';
+import 'package:anxinclass/core/models/room_ref.dart';
 
 const _room = RoomRef(
   roomNo: '301',
