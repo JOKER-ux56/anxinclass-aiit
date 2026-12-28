@@ -17,7 +17,6 @@ import 'package:anxinclass/data/electricity_api.dart';
 import 'package:anxinclass/data/electricity_service.dart';
 import 'package:anxinclass/data/schedule_service.dart';
 import 'package:anxinclass/features/calendar/campus_calendar.dart';
-import 'package:anxinclass/features/campus/campus_map.dart';
 import 'package:anxinclass/features/campus/campus_screen.dart';
 import 'package:anxinclass/features/report/semester_report.dart';
 import 'package:anxinclass/features/schedule/home_layout.dart';
@@ -327,72 +326,22 @@ void main() {
     },
   );
 
-  testWidgets('campus map opens from search and returns to the results', (
+  testWidgets('global search no longer offers campus map or classroom lookup', (
     tester,
   ) async {
     await _pumpApp(tester, configured: true);
     await _tap(tester, find.byTooltip('全局搜索'));
-    await tester.enterText(find.byType(TextField), '地图');
-    await tester.pumpAndSettle();
-    await _tap(tester, find.text('校园地图'));
-    expect(find.byType(CampusMapPage), findsOneWidget);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(find.text('地图'), findsOneWidget);
-    expect(find.text('校园地图'), findsOneWidget);
-  });
+    expect(find.text('常用入口'), findsOneWidget);
+    expect(find.text('校园地图'), findsNothing);
+    expect(find.text('空教室查询'), findsNothing);
 
-  testWidgets('campus map fits, zooms, pans and resets from search', (
-    tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(390, 844));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await _pumpApp(tester, configured: true);
-    await _tap(tester, find.byTooltip('全局搜索'));
-    await tester.enterText(find.byType(TextField), '地图');
-    await tester.pumpAndSettle();
-    final entry = find.text('校园地图');
-
-    const asset = AssetImage('assets/campus_map.webp');
-    await tester.runAsync(() => precacheImage(asset, tester.element(entry)));
-    await _tap(tester, entry);
-    final viewer = find.byType(InteractiveViewer);
-    final image = find.image(asset);
-    expect(tester.widget<Image>(image).fit, BoxFit.contain);
-    final raw = find.descendant(of: image, matching: find.byType(RawImage));
-    expect(tester.widget<RawImage>(raw).image, isNotNull);
-    final initial = tester.getRect(viewer);
-    expect(tester.getRect(image), initial);
-
-    const offset = Offset(30, 0);
-    final left = await tester.startGesture(initial.center - offset);
-    final right = await tester.startGesture(initial.center + offset);
-    await tester.pump();
-    await left.moveBy(const Offset(-60, 0));
-    await right.moveBy(const Offset(60, 0));
-    await tester.pump();
-    await left.up();
-    await right.up();
-    await tester.pumpAndSettle();
-    final zoomed = tester.getRect(image);
-    expect(zoomed.width, greaterThan(initial.width));
-    await tester.drag(viewer, const Offset(60, 0));
-    await tester.pumpAndSettle();
-    expect(tester.getRect(image).left, greaterThan(zoomed.left));
-    await _tap(tester, find.byTooltip('复位'));
-    expect(tester.getRect(image), initial);
-
-    await tester.binding.setSurfaceSize(const Size(844, 390));
-    await tester.pumpAndSettle();
-    expect(tester.getRect(image), tester.getRect(viewer));
-    expect(tester.getSize(image).width, greaterThan(initial.width));
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(find.text('地图'), findsOneWidget);
-    expect(find.text('校园地图'), findsOneWidget);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    _expectMainSelected(tester, 'today');
+    for (final query in ['地图', '空教室']) {
+      await tester.enterText(find.byType(TextField), query);
+      await tester.pumpAndSettle();
+      expect(find.text('校园地图'), findsNothing, reason: query);
+      expect(find.text('空教室查询'), findsNothing, reason: query);
+      expect(find.text('没有找到匹配内容'), findsOneWidget, reason: query);
+    }
   });
 
   testWidgets('schedule tools offer academic queries before and after sync', (

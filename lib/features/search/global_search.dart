@@ -8,10 +8,8 @@ import '../../theme/appearance.dart';
 import '../backup/backup.dart';
 import '../calendar/calendar_data.dart';
 import '../calendar/campus_calendar.dart';
-import '../campus/campus_map.dart';
 import '../campus/campus_screen.dart';
 import '../academic/academic_page.dart';
-import '../classrooms/classrooms.dart';
 import '../electricity/electricity_screen.dart';
 import '../friends/friends.dart';
 import '../report/semester_report.dart';
@@ -43,13 +41,6 @@ Widget _panel(String title, Widget child) => Scaffold(
 );
 
 final _shortcuts = <SearchEntry<Widget>>[
-  SearchEntry(
-    SearchGroup.campus,
-    '空教室查询',
-    '空闲时段、教学楼与收藏',
-    const ClassroomsPage(),
-    '自习 座位',
-  ),
   SearchEntry(
     SearchGroup.campus,
     '好友课表',
@@ -98,7 +89,6 @@ final _shortcuts = <SearchEntry<Widget>>[
     '寝室',
   ),
   SearchEntry(SearchGroup.campus, '快递身份码', '淘宝与拼多多', const IdentityPage()),
-  SearchEntry(SearchGroup.campus, '校园地图', '离线查看，双指缩放', const CampusMapPage()),
   SearchEntry(
     SearchGroup.settings,
     '自定义今日主页',
