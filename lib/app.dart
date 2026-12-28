@@ -24,6 +24,8 @@ import 'data/schedule_service.dart';
 import 'features/aiclass/data/ai_class_store.dart';
 import 'features/aiclass/data/ai_reminder_scheduler.dart';
 import 'features/aiclass/domain/ai_notice.dart';
+import 'features/sports/data/sports_attendance_store.dart';
+import 'features/sports/domain/sports_attendance.dart';
 import 'features/tasks/task_store.dart';
 import 'features/tasks/tasks.dart';
 import 'features/schedule/insights.dart';
@@ -50,6 +52,7 @@ class NewClassApp extends StatefulWidget {
     this.now = DateTime.now,
     this.usage,
     this.aiClass,
+    this.sportsAttendance,
   });
 
   final SettingsStore store;
@@ -60,6 +63,7 @@ class NewClassApp extends StatefulWidget {
   final UsageTracker? usage;
   final DateTime Function() now;
   final AiClassStore? aiClass;
+  final SportsAttendanceStore? sportsAttendance;
 
   @override
   State<NewClassApp> createState() => _NewClassAppState();
@@ -77,6 +81,8 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   final _taskShares = TaskShareReceiver();
   late final AiClassStore _aiClass;
   late final bool _ownsAiClass;
+  late final SportsAttendanceStore _sportsAttendance;
+  late final bool _ownsSportsAttendance;
   late final _academic = AcademicService(
     store: widget.store,
     clock: widget.now,
@@ -91,6 +97,8 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   int? _lastRevision;
   bool _aiHomeworkRequested = false;
   bool _aiHomeworkSyncing = false;
+  bool _sportsMirrorRequested = false;
+  bool _sportsMirrorSyncing = false;
 
   void _onIdentityChanged() {
     if (_lastRevision == widget.store.revision) return;
@@ -135,20 +143,73 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     }
   }
 
+  void _onSportsAttendanceChanged() {
+    if (!mounted ||
+        !_sportsAttendance.isLoaded ||
+        _sportsAttendance.lastSyncAt == null) {
+      return;
+    }
+    _sportsMirrorRequested = true;
+    if (_sportsMirrorSyncing) return;
+    unawaited(_drainSportsAttendance());
+  }
+
+  Future<void> _drainSportsAttendance() async {
+    _sportsMirrorSyncing = true;
+    try {
+      while (mounted && _sportsMirrorRequested) {
+        _sportsMirrorRequested = false;
+        if (!_sportsAttendance.isLoaded ||
+            _sportsAttendance.lastSyncAt == null) {
+          continue;
+        }
+        final tasks = List<SportsAttendanceTask>.of(_sportsAttendance.tasks);
+        final store = TaskStore.of(widget.store);
+        final owner = store.session;
+        if (owner.key.isEmpty) continue;
+        try {
+          await store.importSportsAttendance(tasks, owner: owner);
+        } catch (_) {
+          // 账号变化或写入失败时丢弃本次镜像；下一次存储通知会重试。
+        }
+      }
+    } finally {
+      _sportsMirrorSyncing = false;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _ownsAiClass = widget.aiClass == null;
+    late final AiReminderScheduler aiReminderScheduler;
+    late final SportsAttendanceReminderScheduler sportsReminderScheduler;
+    if (widget.enablePlatformServices) {
+      final local = LocalAiReminderScheduler();
+      aiReminderScheduler = local;
+      sportsReminderScheduler = local;
+    } else {
+      const noop = NoopAiReminderScheduler();
+      aiReminderScheduler = noop;
+      sportsReminderScheduler = noop;
+    }
     _aiClass =
         widget.aiClass ??
         AiClassStore(
           settings: widget.store,
-          scheduler: widget.enablePlatformServices
-              ? LocalAiReminderScheduler()
-              : const NoopAiReminderScheduler(),
+          scheduler: aiReminderScheduler,
           now: widget.now,
         );
+    _ownsSportsAttendance = widget.sportsAttendance == null;
+    _sportsAttendance =
+        widget.sportsAttendance ??
+        SportsAttendanceStore(
+          settings: widget.store,
+          scheduler: sportsReminderScheduler,
+          now: widget.now,
+        );
+    _sportsAttendance.addListener(_onSportsAttendanceChanged);
     _aiClass.addListener(_onAiClassChanged);
     if (_aiClass.isLoaded && _aiClass.messages.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -158,12 +219,14 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     if (widget.enablePlatformServices) {
       widget.store.addListener(_onIdentityChanged);
       unawaited(_aiClass.initialize());
+      unawaited(_sportsAttendance.initialize());
       if (_mobile) {
         _aiPeriodic = Timer.periodic(AiClassStore.autoSyncInterval, (_) {
           if (mounted &&
               WidgetsBinding.instance.lifecycleState ==
                   AppLifecycleState.resumed) {
             unawaited(_aiClass.refreshIfStale());
+            unawaited(_sportsAttendance.refreshIfStale());
           }
         });
       }
@@ -287,6 +350,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
       _refreshPlanner();
       _refreshScheduleSilently();
       unawaited(_aiClass.refreshIfStale());
+      unawaited(_sportsAttendance.refreshIfStale());
       _checkForUpdates();
     }
   }
@@ -329,9 +393,11 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     _aiPeriodic?.cancel();
     widget.store.removeListener(_onIdentityChanged);
     _aiClass.removeListener(_onAiClassChanged);
+    _sportsAttendance.removeListener(_onSportsAttendanceChanged);
     _taskShares.dispose();
     _widgetClickSubscription?.cancel();
     if (_ownsAiClass) _aiClass.dispose();
+    if (_ownsSportsAttendance) _sportsAttendance.dispose();
     if (_ios && widget.enablePlatformServices) {
       _launch.setMethodCallHandler(null);
     }
@@ -347,6 +413,9 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
       providers: [
         ChangeNotifierProvider<SettingsStore>.value(value: widget.store),
         ChangeNotifierProvider<AiClassStore>.value(value: _aiClass),
+        ChangeNotifierProvider<SportsAttendanceStore>.value(
+          value: _sportsAttendance,
+        ),
         Provider<ElectricityService>.value(value: widget.electricityService),
         ChangeNotifierProvider<AcademicService>.value(value: _academic),
         ChangeNotifierProvider<ExamScheduleService>.value(

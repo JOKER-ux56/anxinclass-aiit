@@ -9,7 +9,9 @@ import '../../core/models/course.dart';
 import '../../core/models/schedule_data.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
+import '../sports/data/sports_attendance_store.dart';
 import '../schedule/cat_profile.dart';
+import 'sports_attendance_page.dart';
 import 'task_images.dart';
 import 'task_model.dart';
 import 'task_store.dart';
@@ -77,6 +79,14 @@ String _courseLabel(TaskCourse link, ScheduleData? schedule) {
       : current.name;
 }
 
+SportsAttendanceStore? _watchSports(BuildContext context) {
+  try {
+    return context.watch<SportsAttendanceStore>();
+  } on ProviderNotFoundException {
+    return null;
+  }
+}
+
 class TasksPage extends StatelessWidget {
   const TasksPage({super.key});
 
@@ -84,12 +94,39 @@ class TasksPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsStore>();
     final store = TaskStore.of(settings);
+    final sports = _watchSports(context);
     return DefaultTabController(
       length: 3,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('作业与待办'),
           actions: [
+            if (sports != null) ...[
+              IconButton(
+                tooltip: sports.notificationsEnabled ? '体育考勤提醒已开启' : '开启体育考勤提醒',
+                icon: Icon(
+                  sports.notificationsEnabled
+                      ? Icons.notifications_active_outlined
+                      : Icons.notifications_none_rounded,
+                ),
+                onPressed: sports.notificationsEnabled
+                    ? null
+                    : () => enableSportsAttendanceReminders(context, sports),
+              ),
+              IconButton(
+                tooltip: '同步体育考勤',
+                icon: sports.isSyncing
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.sync_rounded),
+                onPressed: sports.isSyncing
+                    ? null
+                    : () => refreshSportsAttendance(context, sports),
+              ),
+            ],
             IconButton(
               tooltip: '新建待办',
               icon: const Icon(Icons.add_rounded),
@@ -106,13 +143,20 @@ class TasksPage extends StatelessWidget {
             ],
           ),
         ),
-        body: _TaskContent(
-          store: store,
-          builder: (items) => _TaskViews(
-            key: ValueKey(store.session),
-            store: store,
-            items: items,
-          ),
+        body: Column(
+          children: [
+            if (sports != null) SportsAttendanceBanner(sports: sports),
+            Expanded(
+              child: _TaskContent(
+                store: store,
+                builder: (items) => _TaskViews(
+                  key: ValueKey(store.session),
+                  store: store,
+                  items: items,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -320,6 +364,10 @@ class _TaskRow extends StatelessWidget {
     TaskSession owner, {
     bool delete = false,
   }) async {
+    if (item.origin == TaskOrigin.sportsAttendance) {
+      _message(context, '体育考勤任务为只读，请在学校体育平台完成');
+      return;
+    }
     if (delete && item.origin == TaskOrigin.aiClassroom) {
       _message(context, 'AI课堂作业会随账号同步，不能在此删除');
       return;
@@ -358,8 +406,11 @@ class _TaskRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final owner = store.session;
+    final sports = item.origin == TaskOrigin.sportsAttendance;
     final late = !item.done && item.dueKnown && item.due.isBefore(now);
     final details = [
+      if (sports) '体育考勤',
+      if (sports && item.note.isNotEmpty) item.note,
       if (item.origin == TaskOrigin.aiClassroom) _aiSourceLabel(item),
       if (item.priority != TaskPriority.normal) '${item.priority.label}优先级',
       if (late) '逾期',
@@ -370,14 +421,30 @@ class _TaskRow extends StatelessWidget {
       if (item.images.isNotEmpty) '${item.images.length} 张图片',
       if (item.documents.isNotEmpty) '${item.documents.length} 份文档',
     ];
-    final check = Tooltip(
-      message: item.done ? '重新打开' : '标记完成',
-      child: Checkbox(
-        shape: const CircleBorder(),
-        value: item.done,
-        onChanged: (_) => _change(context, owner),
-      ),
-    );
+    final check = sports
+        ? Tooltip(
+            message: item.done ? '已完成（只读）' : '体育考勤（只读）',
+            child: SizedBox(
+              width: 48,
+              height: 48,
+              child: Icon(
+                item.done
+                    ? Icons.check_circle_rounded
+                    : Icons.directions_run_rounded,
+                color: item.done
+                    ? Theme.of(context).colorScheme.tertiary
+                    : Theme.of(context).colorScheme.primary,
+              ),
+            ),
+          )
+        : Tooltip(
+            message: item.done ? '重新打开' : '标记完成',
+            child: Checkbox(
+              shape: const CircleBorder(),
+              value: item.done,
+              onChanged: (_) => _change(context, owner),
+            ),
+          );
     if (compact) {
       final theme = Theme.of(context);
       final colors = theme.colorScheme;
@@ -414,6 +481,8 @@ class _TaskRow extends StatelessWidget {
         ),
       );
       final meta = [
+        if (sports) '体育考勤',
+        if (sports && item.note.isNotEmpty) item.note,
         if (item.origin == TaskOrigin.aiClassroom) _aiSourceLabel(item),
         if (item.priority != TaskPriority.normal) '${item.priority.label}优先级',
         if (item.weekly) '每周',
@@ -486,7 +555,7 @@ class _TaskRow extends StatelessWidget {
         ],
       ),
       onTap: () => _edit(context, store, original: item),
-      trailing: item.done && item.origin == TaskOrigin.aiClassroom
+      trailing: sports || (item.done && item.origin == TaskOrigin.aiClassroom)
           ? null
           : PopupMenuButton<int>(
               tooltip: '更多操作',

@@ -8,6 +8,18 @@ Future<void> _edit(
   DateTime? day,
   TaskShareData? share,
 }) async {
+  if (original?.origin == TaskOrigin.sportsAttendance) {
+    final task = original!;
+    await showSportsAttendanceMirrorDialog(
+      context,
+      title: task.title,
+      progress: task.note,
+      done: task.done,
+      dueKnown: task.dueKnown,
+      due: task.due,
+    );
+    return;
+  }
   final owner = store.session;
   if (owner.key.isEmpty) {
     _message(context, '请先配置教务账号');

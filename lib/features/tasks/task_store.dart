@@ -10,8 +10,10 @@ import '../../core/widgets/planner_bridge.dart';
 import '../aiclass/domain/ai_notice.dart';
 import '../schedule/cat_profile.dart';
 import 'ai_homework_task.dart';
+import 'sports_attendance_task.dart';
 import 'task_images.dart';
 import 'task_model.dart';
+import '../sports/domain/sports_attendance.dart';
 
 typedef TaskSession = ({String key, int revision});
 
@@ -138,6 +140,10 @@ class TaskStore extends ChangeNotifier {
   }
 
   Future<void> save(TaskSession owner, TaskItem item, {TaskItem? original}) {
+    if (item.origin == TaskOrigin.sportsAttendance ||
+        original?.origin == TaskOrigin.sportsAttendance) {
+      return Future.error(StateError('体育考勤任务为只读，请在学校体育平台完成'));
+    }
     return _update(
       owner: owner,
       original: original,
@@ -157,6 +163,9 @@ class TaskStore extends ChangeNotifier {
     if (original.origin == TaskOrigin.aiClassroom) {
       return Future.error(StateError('AI课堂作业不可删除'));
     }
+    if (original.origin == TaskOrigin.sportsAttendance) {
+      return Future.error(StateError('体育考勤任务为只读，请在学校体育平台完成'));
+    }
     return _update(owner: owner, original: original, change: (_) {});
   }
 
@@ -164,6 +173,9 @@ class TaskStore extends ChangeNotifier {
       save(owner, original.postponed(due), original: original);
 
   Future<void> toggle(TaskSession owner, TaskItem original) async {
+    if (original.origin == TaskOrigin.sportsAttendance) {
+      throw StateError('体育考勤任务为只读，请在学校体育平台完成');
+    }
     late TaskItem completed;
     await _update(
       owner: owner,
@@ -185,6 +197,60 @@ class TaskStore extends ChangeNotifier {
       }
     }
   }
+
+  /// 用体育考勤平台的完整快照覆盖本账号的体育任务镜像。
+  ///
+  /// 仅影响 `sportsAttendance` 来源：本地待办和 AI 课堂作业保持原样；
+  /// 平台移除的任务随之移除，完成状态与进度始终以平台返回为准。
+  Future<void> importSportsAttendance(
+    Iterable<SportsAttendanceTask> tasks, {
+    TaskSession? owner,
+  }) => withCacheLock(() async {
+    final current = session;
+    if (current.key.isEmpty || (owner != null && owner != current)) {
+      throw StateError('账号已变化');
+    }
+    if (_loaded != null && _loaded!.key != current.key) {
+      await publish(const []);
+    }
+    final now = clock();
+    final incoming = <String, SportsAttendanceTask>{};
+    for (final task in tasks) {
+      final key = task.key.trim();
+      if (key.isEmpty) continue;
+      incoming.putIfAbsent(key, () => task);
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final before = _read(prefs, current.key);
+    final previousSports = <String, TaskItem>{
+      for (final task in before)
+        if (task.origin == TaskOrigin.sportsAttendance) task.id: task,
+    };
+    final next = <TaskItem>[
+      for (final task in before)
+        if (task.origin != TaskOrigin.sportsAttendance) task,
+    ];
+    for (final item in incoming.values) {
+      final id = sportsAttendanceTaskId(item.key);
+      next.add(
+        sportsAttendanceTask(item, syncedAt: now, previous: previousSports[id]),
+      );
+    }
+    _sortTasks(next);
+    final changed = jsonEncode(next) != jsonEncode(before);
+    if (changed && !await prefs.setString(current.key, jsonEncode(next))) {
+      throw StateError('保存失败');
+    }
+    _items = List.unmodifiable(next);
+    _loaded = current;
+    _failed = false;
+    notifyListeners();
+    await publish([
+      for (final task in _items)
+        if (!task.done) task.projection(),
+    ]);
+  });
 
   /// Mirrors AI Classroom homework into this account's tasks. Existing local
   /// edits, priorities, subtasks and completion state always win; the only

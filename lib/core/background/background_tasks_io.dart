@@ -16,6 +16,7 @@ import '../../data/electricity_service.dart';
 import '../../data/schedule_api.dart';
 import '../../features/aiclass/data/ai_class_store.dart';
 import '../../features/aiclass/data/ai_reminder_scheduler.dart';
+import '../../features/sports/data/sports_attendance_store.dart';
 import '../../features/tasks/task_store.dart';
 import '../../features/weather/weather_service.dart';
 import '../announcements/announcement_notifier.dart';
@@ -78,6 +79,7 @@ Future<void> _refreshWidgets({bool electricityOnly = false}) async {
     widgets: WidgetPublisher(),
   );
   AiClassStore? aiClass;
+  SportsAttendanceStore? sportsAttendance;
   try {
     await store.load();
     final academic = electricityOnly ? null : AcademicService(store: store);
@@ -88,10 +90,11 @@ Future<void> _refreshWidgets({bool electricityOnly = false}) async {
         academic: academic,
       );
       if (!electricityOnly) {
+        final scheduler = LocalAiReminderScheduler();
         aiClass = AiClassStore(
           settings: store,
           prefs: prefs,
-          scheduler: LocalAiReminderScheduler(),
+          scheduler: scheduler,
         );
         try {
           await aiClass.initialize(autoSync: false);
@@ -109,10 +112,32 @@ Future<void> _refreshWidgets({bool electricityOnly = false}) async {
             tasks.dispose();
           }
         }
+        sportsAttendance = SportsAttendanceStore(
+          settings: store,
+          prefs: prefs,
+          scheduler: scheduler,
+        );
+        try {
+          await sportsAttendance.initialize(autoSync: false);
+          await sportsAttendance.refresh();
+        } catch (_) {
+          // 体育考勤同步失败不影响其他后台刷新。
+        }
+        if (sportsAttendance.isLoaded && sportsAttendance.lastSyncAt != null) {
+          final tasks = TaskStore(store, publish: (_) async {});
+          try {
+            await tasks.importSportsAttendance(sportsAttendance.tasks);
+          } catch (_) {
+            // 体育考勤镜像写入失败不影响其他后台刷新。
+          } finally {
+            tasks.dispose();
+          }
+        }
       }
     } finally {
       academic?.dispose();
       aiClass?.dispose();
+      sportsAttendance?.dispose();
     }
   } finally {
     store.dispose();

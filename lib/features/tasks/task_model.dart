@@ -63,7 +63,7 @@ enum TaskPriority {
   final String label;
 }
 
-enum TaskOrigin { local, aiClassroom }
+enum TaskOrigin { local, aiClassroom, sportsAttendance }
 
 class TaskSubtask {
   TaskSubtask(String title, {this.done = false}) : title = title.trim() {

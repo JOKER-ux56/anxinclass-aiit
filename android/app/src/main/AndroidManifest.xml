@@ -13,6 +13,7 @@
         android:allowBackup="false"
         android:label="安小信课表"
         android:name=".CampusApplication"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:icon="@mipmap/ic_launcher">
         <activity
             android:name=".MainActivity"
