@@ -94,39 +94,12 @@ class TasksPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsStore>();
     final store = TaskStore.of(settings);
-    final sports = _watchSports(context);
     return DefaultTabController(
       length: 3,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('作业与待办'),
           actions: [
-            if (sports != null) ...[
-              IconButton(
-                tooltip: sports.notificationsEnabled ? '体育考勤提醒已开启' : '开启体育考勤提醒',
-                icon: Icon(
-                  sports.notificationsEnabled
-                      ? Icons.notifications_active_outlined
-                      : Icons.notifications_none_rounded,
-                ),
-                onPressed: sports.notificationsEnabled
-                    ? null
-                    : () => enableSportsAttendanceReminders(context, sports),
-              ),
-              IconButton(
-                tooltip: '同步体育考勤',
-                icon: sports.isSyncing
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.sync_rounded),
-                onPressed: sports.isSyncing
-                    ? null
-                    : () => refreshSportsAttendance(context, sports),
-              ),
-            ],
             IconButton(
               tooltip: '新建待办',
               icon: const Icon(Icons.add_rounded),
@@ -143,20 +116,13 @@ class TasksPage extends StatelessWidget {
             ],
           ),
         ),
-        body: Column(
-          children: [
-            if (sports != null) SportsAttendanceBanner(sports: sports),
-            Expanded(
-              child: _TaskContent(
-                store: store,
-                builder: (items) => _TaskViews(
-                  key: ValueKey(store.session),
-                  store: store,
-                  items: items,
-                ),
-              ),
-            ),
-          ],
+        body: _TaskContent(
+          store: store,
+          builder: (items) => _TaskViews(
+            key: ValueKey(store.session),
+            store: store,
+            items: items,
+          ),
         ),
       ),
     );
@@ -266,6 +232,7 @@ class TasksCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsStore>();
     final store = TaskStore.of(settings);
+    final sports = _watchSports(context);
     void openList() => Navigator.push(
       context,
       MaterialPageRoute<void>(builder: (_) => const TasksPage()),
@@ -298,48 +265,60 @@ class TasksCard extends StatelessWidget {
         const SizedBox(height: 4),
         Card(
           clipBehavior: Clip.antiAlias,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: _TaskContent(
-              store: store,
-              builder: (items) {
-                final tomorrow = DateUtils.addDaysToDate(now, 1);
-                final due = items
-                    .where(
-                      (t) =>
-                          !t.done &&
-                          (!t.dueKnown ||
-                              t.origin == TaskOrigin.aiClassroom ||
-                              t.due.isBefore(tomorrow)),
-                    )
-                    .toList();
-                if (due.isEmpty) {
-                  return const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 16),
-                    child: Text('今天没有待完成事项'),
-                  );
-                }
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (final (i, task) in due.take(3).indexed) ...[
-                      if (i > 0) const Divider(indent: 12, endIndent: 12),
-                      _TaskRow(
-                        store: store,
-                        item: task,
-                        now: now,
-                        compact: true,
-                      ),
-                    ],
-                    if (due.length > 3)
-                      TextButton(
-                        onPressed: openList,
-                        child: Text('另有 ${due.length - 3} 项，查看清单'),
-                      ),
-                  ],
-                );
-              },
-            ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (sports != null && settings.isConfigured)
+                SportsAttendanceHomeSection(sports: sports),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: _TaskContent(
+                  store: store,
+                  builder: (items) {
+                    final tomorrow = DateUtils.addDaysToDate(now, 1);
+                    // 体育考勤在卡片顶部单独直接展示，不再重复成普通待办行。
+                    final due = items
+                        .where(
+                          (t) =>
+                              t.origin != TaskOrigin.sportsAttendance &&
+                              !t.done &&
+                              (!t.dueKnown ||
+                                  t.origin == TaskOrigin.aiClassroom ||
+                                  t.due.isBefore(tomorrow)),
+                        )
+                        .toList();
+                    if (due.isEmpty) {
+                      return const Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 16,
+                        ),
+                        child: Text('今天没有待完成事项'),
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final (i, task) in due.take(3).indexed) ...[
+                          if (i > 0) const Divider(indent: 12, endIndent: 12),
+                          _TaskRow(
+                            store: store,
+                            item: task,
+                            now: now,
+                            compact: true,
+                          ),
+                        ],
+                        if (due.length > 3)
+                          TextButton(
+                            onPressed: openList,
+                            child: Text('另有 ${due.length - 3} 项，查看清单'),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
           ),
         ),
       ],

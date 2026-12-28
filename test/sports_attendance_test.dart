@@ -606,11 +606,20 @@ void main() {
   });
 
   group('体育考勤界面', () {
-    Widget wrap(Widget child, {SportsAttendanceStore? store}) {
+    Widget wrap(
+      Widget child, {
+      SportsAttendanceStore? store,
+      SettingsStore? settingsStore,
+    }) {
       final material = MaterialApp(home: child);
-      if (store == null) return material;
-      return ChangeNotifierProvider<SportsAttendanceStore>.value(
-        value: store,
+      if (store == null && settingsStore == null) return material;
+      return MultiProvider(
+        providers: [
+          if (settingsStore != null)
+            ChangeNotifierProvider<SettingsStore>.value(value: settingsStore),
+          if (store != null)
+            ChangeNotifierProvider<SportsAttendanceStore>.value(value: store),
+        ],
         child: material,
       );
     }
@@ -643,7 +652,7 @@ void main() {
       expect(find.text('状态：进行中'), findsNothing);
     });
 
-    testWidgets('入口条显示摘要并可进入体育考勤页', (tester) async {
+    testWidgets('首页作业与待办直接显示体育考勤任务、进度和消息提示', (tester) async {
       final due = current.add(const Duration(days: 2));
       api.tasks = [
         _attendance('task-1', deadline: due),
@@ -656,16 +665,36 @@ void main() {
       final store = makeStore();
       await store.initialize(autoSync: false);
       await store.refresh();
+      await TaskStore.of(settings).importSportsAttendance(store.tasks);
       addTearDown(store.dispose);
 
       await tester.pumpWidget(
         wrap(
-          Scaffold(body: SportsAttendanceBanner(sports: store)),
+          Scaffold(body: TasksCard(now: current)),
           store: store,
+          settingsStore: settings,
         ),
       );
       await tester.pumpAndSettle();
       expect(find.text('进行中 1 项 · 已完成 1 项'), findsOneWidget);
+      expect(find.text('晨练一'), findsOneWidget);
+      expect(find.text('已记录 20/60 分钟'), findsOneWidget);
+      expect(find.text('还需 40 分钟'), findsOneWidget);
+      expect(find.text('截止 12月22日 10:00'), findsOneWidget);
+      expect(find.text('消息提示：晨练一将于 12月22日 10:00 截止'), findsOneWidget);
+      expect(find.text('开启提醒'), findsOneWidget);
+
+      scheduler.granted = true;
+      await tester.tap(find.text('开启提醒'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(scheduler.permissionRequests, 1);
+      expect(store.notificationsEnabled, isTrue);
+      expect(scheduler.last, hasLength(3));
+      expect(find.text('体育考勤截止提醒已开启'), findsOneWidget);
+      expect(find.text('开启提醒'), findsNothing);
+      expect(find.text('消息提示已开启 · 截止前1天、2小时、30分钟提醒'), findsOneWidget);
+      await tester.pumpAndSettle();
 
       await tester.tap(find.text('体育考勤'));
       await tester.pumpAndSettle();
@@ -673,7 +702,7 @@ void main() {
       expect(find.text('耐力跑'), findsOneWidget);
     });
 
-    testWidgets('首页待办卡只读展示体育考勤且不提供完成勾选', (tester) async {
+    testWidgets('首页考勤任务只读展示且不会重复成普通待办', (tester) async {
       final messenger =
           TestWidgetsFlutterBinding.instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(
@@ -685,26 +714,79 @@ void main() {
       );
       final due = current.add(const Duration(hours: 6));
       final taskStore = TaskStore.of(settings);
-      await taskStore.importSportsAttendance([
-        _attendance('task-1', deadline: due),
-      ]);
+      api.tasks = [_attendance('task-1', deadline: due)];
+      final store = makeStore();
+      await store.initialize(autoSync: false);
+      await store.refresh();
+      await taskStore.importSportsAttendance(store.tasks);
+      addTearDown(store.dispose);
 
       await tester.pumpWidget(
-        ChangeNotifierProvider<SettingsStore>.value(
-          value: settings,
-          child: MaterialApp(
-            home: Scaffold(body: TasksCard(now: current)),
-          ),
+        wrap(
+          Scaffold(body: TasksCard(now: current)),
+          store: store,
+          settingsStore: settings,
         ),
       );
       await tester.pumpAndSettle();
 
       expect(find.text('晨练一'), findsOneWidget);
-      expect(find.text('体育考勤 · 已记录 20/60 分钟'), findsOneWidget);
+      expect(find.text('已记录 20/60 分钟'), findsOneWidget);
+      expect(find.text('体育考勤'), findsOneWidget);
       expect(find.byType(Checkbox), findsNothing);
       await tester.tap(find.text('晨练一'));
       await tester.pumpAndSettle();
       expect(find.textContaining('该任务由体育考勤平台管理'), findsOneWidget);
+    });
+
+    testWidgets('首页体育考勤在窄屏和大字号下不溢出', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 800);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final due = current.add(const Duration(hours: 6));
+      api.tasks = [
+        _attendance('task-1', deadline: due),
+        _attendance(
+          'task-2',
+          title: '耐力跑',
+          deadline: due.add(const Duration(days: 1)),
+        ),
+        _attendance(
+          'task-3',
+          title: '校园阳光长跑',
+          deadline: due.add(const Duration(days: 2)),
+        ),
+      ];
+      final store = makeStore();
+      await store.initialize(autoSync: false);
+      await store.refresh();
+      addTearDown(store.dispose);
+
+      await tester.pumpWidget(
+        wrap(
+          Scaffold(
+            body: Builder(
+              builder: (context) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: const TextScaler.linear(1.6)),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: TasksCard(now: current),
+                ),
+              ),
+            ),
+          ),
+          store: store,
+          settingsStore: settings,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('体育考勤'), findsOneWidget);
+      expect(find.text('晨练一'), findsOneWidget);
+      expect(find.text('开启提醒'), findsOneWidget);
     });
   });
 }

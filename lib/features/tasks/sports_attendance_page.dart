@@ -41,9 +41,9 @@ Future<void> enableSportsAttendanceReminders(
   );
 }
 
-/// 体育考勤入口条：显示在作业与待办页顶部，不改变原有待办列表的数据来源。
-class SportsAttendanceBanner extends StatelessWidget {
-  const SportsAttendanceBanner({super.key, required this.sports});
+/// 首页「作业与待办」内的体育考勤区：直接展示进行中的自主练习与消息提醒。
+class SportsAttendanceHomeSection extends StatelessWidget {
+  const SportsAttendanceHomeSection({super.key, required this.sports});
   final SportsAttendanceStore sports;
 
   @override
@@ -53,6 +53,7 @@ class SportsAttendanceBanner extends StatelessWidget {
     final loaded = sports.isLoaded;
     final error = sports.errorMessage;
     final tasks = sports.tasks;
+    final active = tasks.where((task) => task.isActive).toList();
     final String subtitle;
     if (!loaded) {
       subtitle = '正在读取体育考勤…';
@@ -63,42 +64,79 @@ class SportsAttendanceBanner extends StatelessWidget {
     } else {
       subtitle = '进行中 ${sports.activeCount} 项 · 已完成 ${sports.completedCount} 项';
     }
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      child: Material(
-        color: colors.primaryContainer.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(16),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => _openSportsPage(context),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
-            child: Row(
+    return Material(
+      color: colors.primaryContainer.withValues(alpha: 0.3),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 6, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
               children: [
-                Icon(Icons.directions_run_rounded, color: colors.primary),
-                const SizedBox(width: 10),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '体育考勤',
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
+                  child: InkWell(
+                    key: const ValueKey('sports-attendance-home-open'),
+                    onTap: () => _openSportsPage(context),
+                    borderRadius: BorderRadius.circular(10),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 2,
+                        vertical: 4,
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: error != null
-                              ? colors.error
-                              : colors.onSurfaceVariant,
-                        ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 32,
+                            height: 32,
+                            decoration: BoxDecoration(
+                              color: colors.primary.withValues(alpha: 0.12),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              Icons.directions_run_rounded,
+                              size: 18,
+                              color: colors.primary,
+                            ),
+                          ),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      '体育考勤',
+                                      style: theme.textTheme.titleSmall
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
+                                    const SizedBox(width: 1),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 18,
+                                      color: colors.onSurfaceVariant,
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  subtitle,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: error != null
+                                        ? colors.error
+                                        : colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
                 if (sports.isSyncing)
@@ -113,13 +151,220 @@ class SportsAttendanceBanner extends StatelessWidget {
                 else
                   IconButton(
                     tooltip: '同步体育考勤',
-                    icon: const Icon(Icons.sync_rounded),
+                    icon: const Icon(Icons.sync_rounded, size: 20),
                     onPressed: () => refreshSportsAttendance(context, sports),
                   ),
-                const Icon(Icons.chevron_right_rounded),
+              ],
+            ),
+            if (active.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              for (final task in active.take(3))
+                _SportsHomeTaskTile(task: task),
+              if (active.length > 3)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => _openSportsPage(context),
+                    child: Text('另有 ${active.length - 3} 项进行中，查看全部'),
+                  ),
+                ),
+            ] else if (loaded && tasks.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Text(
+                  sports.completedCount == tasks.length
+                      ? '自主练习已全部完成'
+                      : '暂无进行中的自主练习任务',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+            if (loaded) ...[
+              const SizedBox(height: 8),
+              _SportsReminderHint(sports: sports),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SportsHomeTaskTile extends StatelessWidget {
+  const _SportsHomeTaskTile({required this.task});
+  final SportsAttendanceTask task;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final deadline = task.deadline;
+    final progress = task.progressLabel;
+    final remaining = task.isActive && task.remainingMinutes > 0
+        ? '还需 ${task.remainingMinutes} 分钟'
+        : '';
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, right: 6),
+      child: Material(
+        color: colors.surface.withValues(alpha: 0.84),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: colors.outlineVariant.withValues(alpha: 0.55),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => showSportsAttendanceReadOnlyDialog(
+            context,
+            title: task.title,
+            progress: progress,
+            status: _sportsStatusLabel(task.state),
+            deadline: deadline,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  task.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (task.requiredMinutes > 0) ...[
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: task.progress,
+                      minHeight: 5,
+                      backgroundColor: colors.surfaceContainerHighest,
+                    ),
+                  ),
+                ],
+                if (progress.isNotEmpty || remaining.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (progress.isNotEmpty)
+                        Text(
+                          progress,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      if (remaining.isNotEmpty)
+                        Text(
+                          remaining,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 3),
+                Text(
+                  deadline == null
+                      ? '截止待定'
+                      : '截止 ${_sportsDeadlineLabel(deadline)}',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SportsReminderHint extends StatelessWidget {
+  const _SportsReminderHint({required this.sports});
+  final SportsAttendanceStore sports;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final enabled = sports.notificationsEnabled;
+    final broken = enabled && !sports.remindersAvailable;
+    final withDeadline =
+        sports.tasks
+            .where((task) => task.isActive && task.deadline != null)
+            .toList()
+          ..sort((a, b) => a.deadline!.compareTo(b.deadline!));
+    final next = withDeadline.firstOrNull;
+    final String message;
+    if (enabled) {
+      message = broken ? '提醒已开启，但当前设备未能安排本地提醒' : '消息提示已开启 · 截止前1天、2小时、30分钟提醒';
+    } else if (next != null) {
+      message =
+          '消息提示：${next.title}将于 ${_sportsDeadlineLabel(next.deadline!)} 截止';
+    } else {
+      message = '开启消息提示，及时收到自主练习截止提醒';
+    }
+    final actionLabel = enabled ? (broken ? '重试' : null) : '开启提醒';
+    final background = broken
+        ? colors.errorContainer
+        : colors.surface.withValues(alpha: 0.72);
+    final foreground = broken
+        ? colors.onErrorContainer
+        : colors.onSurfaceVariant;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: broken
+              ? colors.error.withValues(alpha: 0.3)
+              : colors.outlineVariant.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 3, 4, 3),
+        child: Row(
+          children: [
+            Icon(
+              enabled
+                  ? (broken
+                        ? Icons.notifications_off_outlined
+                        : Icons.notifications_active_outlined)
+                  : Icons.notifications_none_rounded,
+              size: 18,
+              color: broken ? colors.error : colors.primary,
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                message,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(color: foreground),
+              ),
+            ),
+            if (actionLabel != null)
+              TextButton(
+                onPressed: () =>
+                    enableSportsAttendanceReminders(context, sports),
+                child: Text(actionLabel),
+              )
+            else
+              const SizedBox(width: 6),
+          ],
         ),
       ),
     );
