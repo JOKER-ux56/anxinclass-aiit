@@ -150,7 +150,7 @@ void main() {
 
   Future<void> seed() async {
     await prefs.setString('app_palette', 'mint');
-    await prefs.setStringList('home.modules.v1', ['tasks', '-weather']);
+    await prefs.setStringList('home.modules.v1', ['tasks', '-timer']);
     await prefs.setString(
       appBackgroundKey,
       jsonEncode({..._sourceStyle.toJson(), 'image': 'local-only.jpg'}),
@@ -440,7 +440,7 @@ void main() {
     expect(store.schedule!.slots.first.timeRange, '08:00-09:30');
     expect(appPalette.value, 'mint');
     expect(homeLayout.value.order.first, HomeModule.tasks);
-    expect(homeLayout.value.hidden, contains(HomeModule.weather));
+    expect(homeLayout.value.hidden, {HomeModule.timer});
     expect(appBackground.value.style.zoom, 2);
     expect(
       jsonDecode(prefs.getString(appBackgroundKey)!)['image'],

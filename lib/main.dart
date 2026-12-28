@@ -7,6 +7,8 @@ import 'core/widgets/widget_data.dart';
 import 'data/electricity_api.dart';
 import 'data/electricity_service.dart';
 import 'data/schedule_service.dart';
+import 'features/aiclass/data/ai_class_store.dart';
+import 'features/aiclass/data/ai_reminder_scheduler.dart';
 import 'features/schedule/home_layout.dart';
 import 'theme/appearance.dart';
 
@@ -23,6 +25,11 @@ Future<void> main() async {
     widgets: widgets,
   );
   final scheduleService = ScheduleService(store: store, widgets: widgets);
+  final aiClass = AiClassStore(
+    settings: store,
+    prefs: prefs,
+    scheduler: LocalAiReminderScheduler(),
+  );
 
   runApp(
     NewClassApp(
@@ -30,6 +37,7 @@ Future<void> main() async {
       electricityService: electricityService,
       scheduleService: scheduleService,
       widgets: widgets,
+      aiClass: aiClass,
     ),
   );
 }

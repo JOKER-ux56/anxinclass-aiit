@@ -7,11 +7,43 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/storage/settings_store.dart';
 import '../../core/widgets/planner_bridge.dart';
+import '../aiclass/domain/ai_notice.dart';
 import '../schedule/cat_profile.dart';
+import 'ai_homework_task.dart';
 import 'task_images.dart';
 import 'task_model.dart';
 
 typedef TaskSession = ({String key, int revision});
+
+bool _rolloverWeekly(List<TaskItem> list, DateTime now) {
+  var changed = false;
+  // Leave an overdue occurrence actionable. Once another week falls due,
+  // detach the missed one from the recurring series.
+  for (var i = 0; i < list.length; i++) {
+    var task = list[i];
+    if (!task.weekly) continue;
+    while (task.due.isBefore(now)) {
+      final next = task.nextWeek();
+      if (next.due.isAfter(now)) break;
+      list.add(task.occurrence());
+      list[i] = task = next;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+void _sortTasks(List<TaskItem> list) {
+  list.sort((a, b) {
+    if (a.done != b.done) return a.done ? 1 : -1;
+    final order = a.done
+        ? b.completedAt!.compareTo(a.completedAt!)
+        : a.due.compareTo(b.due);
+    if (order != 0) return order;
+    final priority = b.priority.index.compareTo(a.priority.index);
+    return priority == 0 ? a.id.compareTo(b.id) : priority;
+  });
+}
 
 class TaskStore extends ChangeNotifier {
   TaskStore(
@@ -121,8 +153,12 @@ class TaskStore extends ChangeNotifier {
     );
   }
 
-  Future<void> delete(TaskSession owner, TaskItem original) =>
-      _update(owner: owner, original: original, change: (_) {});
+  Future<void> delete(TaskSession owner, TaskItem original) {
+    if (original.origin == TaskOrigin.aiClassroom) {
+      return Future.error(StateError('AI课堂作业不可删除'));
+    }
+    return _update(owner: owner, original: original, change: (_) {});
+  }
 
   Future<void> postpone(TaskSession owner, TaskItem original, DateTime due) =>
       save(owner, original.postponed(due), original: original);
@@ -149,6 +185,69 @@ class TaskStore extends ChangeNotifier {
       }
     }
   }
+
+  /// Mirrors AI Classroom homework into this account's tasks. Existing local
+  /// edits, priorities, subtasks and completion state always win; the only
+  /// automatic update is filling in a previously unknown deadline once the
+  /// AI notice detail supplies it.
+  Future<void> importAiHomework(
+    Iterable<AiNotice> notices, {
+    TaskSession? owner,
+  }) => withCacheLock(() async {
+    final current = session;
+    if (current.key.isEmpty || (owner != null && owner != current)) {
+      throw StateError('账号已变化');
+    }
+    if (_loaded != null && _loaded!.key != current.key) {
+      await publish(const []);
+    }
+    final now = clock();
+    final incoming = <String, TaskItem>{};
+    for (final notice in notices) {
+      if (!notice.isHomework || notice.key.trim().isEmpty) continue;
+      final candidate = aiHomeworkTask(notice, syncedAt: now);
+      final prior = incoming[candidate.id];
+      if (prior == null || (!prior.dueKnown && candidate.dueKnown)) {
+        incoming[candidate.id] = candidate;
+      }
+    }
+    if (incoming.isEmpty) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final list = _read(prefs, current.key);
+    var changed = false;
+    for (final candidate in incoming.values) {
+      final index = list.indexWhere((task) => task.id == candidate.id);
+      if (index < 0) {
+        list.add(candidate);
+        changed = true;
+        continue;
+      }
+      final existing = list[index];
+      if (existing.origin == TaskOrigin.aiClassroom &&
+          !existing.dueKnown &&
+          !existing.done &&
+          candidate.dueKnown) {
+        list[index] = existing.withKnownDeadline(candidate.due);
+        changed = true;
+      }
+    }
+    if (!changed && ready && !_failed) return;
+    changed = _rolloverWeekly(list, now) || changed;
+    _sortTasks(list);
+    if (changed && !await prefs.setString(current.key, jsonEncode(list))) {
+      throw StateError('保存失败');
+    }
+    _items = List.unmodifiable(list);
+    _loaded = current;
+    _failed = false;
+    notifyListeners();
+    await publish([
+      for (final task in _items)
+        if (!task.done) task.projection(),
+    ]);
+  });
 
   // Serialize reads, writes and projection with account changes. Check both
   // the editor's session and the original version to prevent stale/double taps.
@@ -179,28 +278,8 @@ class TaskStore extends ChangeNotifier {
     change?.call(list);
     var changed = change != null;
     final now = clock();
-    // Leave an overdue occurrence actionable. Once another week falls due,
-    // detach the missed one from the recurring series.
-    for (var i = 0; i < list.length; i++) {
-      var task = list[i];
-      if (!task.weekly) continue;
-      while (task.due.isBefore(now)) {
-        final next = task.nextWeek();
-        if (next.due.isAfter(now)) break;
-        list.add(task.occurrence());
-        list[i] = task = next;
-        changed = true;
-      }
-    }
-    list.sort((a, b) {
-      if (a.done != b.done) return a.done ? 1 : -1;
-      final order = a.done
-          ? b.completedAt!.compareTo(a.completedAt!)
-          : a.due.compareTo(b.due);
-      if (order != 0) return order;
-      final priority = b.priority.index.compareTo(a.priority.index);
-      return priority == 0 ? a.id.compareTo(b.id) : priority;
-    });
+    changed = _rolloverWeekly(list, now) || changed;
+    _sortTasks(list);
     if (changed && !await prefs.setString(current.key, jsonEncode(list))) {
       throw StateError('保存失败');
     }

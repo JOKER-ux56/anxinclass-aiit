@@ -15,8 +15,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'fakes.dart';
 
 void main() {
-  test('all six palettes have distinct, legible day and night schemes', () {
-    expect(AppPalette.values, hasLength(6));
+  test('all palettes have distinct, legible day and night schemes', () {
+    expect(AppPalette.values, hasLength(14));
     expect(AppTheme.light().colorScheme, AppTheme.light('invalid').colorScheme);
     expect(AppTheme.dark().colorScheme, AppTheme.dark('invalid').colorScheme);
     for (final brightness in Brightness.values) {
@@ -53,9 +53,53 @@ void main() {
           );
         }
       }
-      expect(accents, hasLength(6));
-      expect(surfaces, hasLength(6));
+      expect(accents, hasLength(14));
+      expect(surfaces, hasLength(14));
     }
+  });
+
+  test('custom accents adapt both appearances and preserve readable contrast', () {
+    for (final color in [
+      const Color(0xFF000000),
+      const Color(0xFFFFFFFF),
+      const Color(0xFFFF0000),
+      const Color(0xFF00FF00),
+      const Color(0xFF0000FF),
+      const Color(0xFF777777),
+      const Color(0x80E85D4A),
+    ]) {
+      for (final brightness in Brightness.values) {
+        final preview = PaletteColors.fromAccent(color, brightness);
+        for (final (text, background) in [
+          (preview.ink, preview.paper),
+          (preview.muted, preview.header),
+          (preview.accent, preview.header),
+          (preview.error, preview.paper),
+        ]) {
+          final a = text.computeLuminance();
+          final b = background.computeLuminance();
+          expect(
+            (math.max(a, b) + .05) / (math.min(a, b) + .05),
+            greaterThanOrEqualTo(4.5),
+            reason: '$color $brightness $text on $background',
+          );
+        }
+      }
+    }
+  });
+
+  test('custom theme keys round-trip opaque colors and reject invalid values', () {
+    const color = Color(0x80E85D4A);
+    final key = customThemeKey(color);
+    expect(key, 'custom:ffe85d4a');
+    expect(customThemeColor(key), const Color(0xFFE85D4A));
+    expect(customThemeColor(key.toUpperCase()), isNull);
+    expect(customThemeColor('custom:80e85d4a'), isNull);
+    expect(customThemeColor('custom:zzzzzz'), isNull);
+    expect(customThemeColor('sky'), isNull);
+    expect(normalizeAppPaletteKey(key), key);
+    expect(normalizeAppPaletteKey('graphite'), 'graphite');
+    expect(normalizeAppPaletteKey('stale-theme'), 'sky');
   });
 
   final saved = <String, Object?>{};
@@ -134,6 +178,111 @@ void main() {
     await loadAppearance(syncWidgets: false);
     expect(appPalette.value, 'cream');
   });
+
+  testWidgets(
+    'custom color picker previews, applies, persists and maps widget palette',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(child: AppearancePreferences()),
+          ),
+        ),
+      );
+      final customChip = find.byKey(const ValueKey('custom-theme-color'));
+      await tester.ensureVisible(customChip);
+      await tester.tap(customChip);
+      await tester.pumpAndSettle();
+      expect(find.text('自定义主题色'), findsOneWidget);
+      expect(find.text('浅色'), findsOneWidget);
+      expect(find.text('深色'), findsOneWidget);
+
+      Color shownColor() {
+        final hex = tester
+            .widget<Text>(find.byKey(const ValueKey('theme-color-hex')))
+            .data!;
+        return Color(int.parse('FF${hex.substring(1)}', radix: 16));
+      }
+
+      final pad = find.byKey(const ValueKey('theme-sv-pad'));
+      await tester.ensureVisible(pad);
+      await tester.pumpAndSettle();
+      final padRect = tester.getRect(pad);
+      await tester.tapAt(
+        Offset(padRect.right - 1, padRect.center.dy),
+      );
+      await tester.pumpAndSettle();
+      var pickedHsv = HSVColor.fromColor(shownColor());
+      expect(pickedHsv.saturation, greaterThan(.98));
+      expect(pickedHsv.value, closeTo(.5, .03));
+
+      final hueBar = find.byKey(const ValueKey('theme-hue-bar'));
+      await tester.ensureVisible(hueBar);
+      await tester.pumpAndSettle();
+      final hueRect = tester.getRect(hueBar);
+      await tester.tapAt(Offset(hueRect.right - 2, hueRect.center.dy));
+      await tester.pumpAndSettle();
+      expect(HSVColor.fromColor(shownColor()).hue, closeTo(358.6, 1));
+      await tester.dragFrom(
+        Offset(hueRect.center.dx, hueRect.center.dy),
+        Offset(hueRect.width * .25, 0),
+      );
+      await tester.pumpAndSettle();
+      pickedHsv = HSVColor.fromColor(shownColor());
+      expect(pickedHsv.saturation, greaterThan(.98));
+      expect(pickedHsv.value, closeTo(.5, .03));
+      expect(pickedHsv.hue, closeTo(270, 8));
+
+      await tester.ensureVisible(find.byKey(const ValueKey('theme-swatch-0')));
+      await tester.tap(find.byKey(const ValueKey('theme-swatch-0')));
+      await tester.pumpAndSettle();
+      expect(find.text('#E85D4A'), findsOneWidget);
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('theme-color-apply')),
+      );
+      await tester.tap(find.byKey(const ValueKey('theme-color-apply')));
+      await tester.pumpAndSettle();
+      const picked = Color(0xFFE85D4A);
+      final key = customThemeKey(picked);
+      final widgetPalette = AppPalette.nearestTo(picked).name;
+      expect(appPalette.value, key);
+      expect(widgetPalette, 'peach');
+      expect(saved, {'app_palette': widgetPalette});
+      expect(refreshed, hasLength(3));
+      expect(tester.widget<ChoiceChip>(customChip).selected, isTrue);
+
+      appPalette.value = 'sky';
+      await loadAppearance(syncWidgets: false);
+      expect(appPalette.value, key);
+
+      final prefs = await SharedPreferences.getInstance();
+      saved.clear();
+      refreshed.clear();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(child: AppearancePreferences()),
+          ),
+        ),
+      );
+      await tester.ensureVisible(customChip);
+      await tester.tap(customChip);
+      await tester.pumpAndSettle();
+      expect(find.text('#E85D4A'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const ValueKey('theme-swatch-9')));
+      await tester.tap(find.byKey(const ValueKey('theme-swatch-9')));
+      await tester.pumpAndSettle();
+      expect(find.text('#2386D6'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(appPalette.value, key);
+      expect(prefs.getString('app_palette'), key);
+      expect(saved, isEmpty);
+      expect(refreshed, isEmpty);
+    },
+  );
 
   testWidgets(
     'application palette persists without replacing a pinned widget color',
@@ -262,7 +411,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      for (final label in ['应用主题', '桌面组件', '校园综合 · 4×2', '跟随系统']) {
+      for (final label in [
+        '应用主题',
+        '自定义颜色',
+        '背景与课表壁纸',
+        '备份与恢复',
+        '导出诊断报告',
+      ]) {
         await tester.scrollUntilVisible(
           find.text(label),
           210,

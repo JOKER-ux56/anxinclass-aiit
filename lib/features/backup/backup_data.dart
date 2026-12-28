@@ -117,7 +117,10 @@ final class BackupData {
 
 void _appearance(_Json value) {
   _fields(value, {'palette', 'layout', 'background'});
-  _check(AppPalette.lookup(value['palette'] as String) != null);
+  final palette = value['palette'] as String;
+  _check(
+    AppPalette.lookup(palette) != null || customThemeColor(palette) != null,
+  );
   final layout = List<String>.from(value['layout'] as List);
   final names = HomeModule.values.asNameMap().keys.toSet();
   _check(layout.isNotEmpty);

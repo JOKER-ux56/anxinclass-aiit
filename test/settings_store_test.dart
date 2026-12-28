@@ -242,6 +242,70 @@ void main() {
     expect(store.schedule?.semester, '2026-2027-1');
   });
 
+  test('logout clears credentials, session and account-bound caches', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final credentials = FakeCredentialStore();
+    final store = SettingsStore(prefs, credentials);
+    await store.load();
+    await store.saveSetup(
+      account: 'testuser',
+      password: 'secret',
+      roomNo: '2620',
+    );
+    await store.saveSchedule(_schedule());
+    await store.saveScheduleCookies('{"session":"synthetic"}');
+    await store.setSemesterStart(DateTime(2026, 9, 7));
+    await store.setResolvedRoom(_room);
+    await store.setBalance(
+      ElectricityBalance(
+        degree: '12.5',
+        fetchedAt: DateTime(2026, 11, 25, 14, 32),
+        room: _room,
+      ),
+    );
+    await store.markScheduleAutoSyncAttempt(DateTime(2026, 11, 27, 12));
+    final revision = store.revision;
+
+    await store.logout();
+
+    expect(store.isConfigured, isFalse);
+    expect(store.account, isEmpty);
+    expect(store.password, isEmpty);
+    expect(store.roomNo, isEmpty);
+    expect(store.revision, revision + 1);
+    expect(store.schedule, isNull);
+    expect(store.originalSchedule, isNull);
+    expect(store.examSchedule, isNull);
+    expect(store.semesterStart, isNull);
+    expect(store.balance, isNull);
+    expect(store.resolvedRoom, isNull);
+    expect(credentials.account, isNull);
+    expect(credentials.password, isNull);
+    expect(credentials.cookies, isNull);
+    for (final key in [
+      SettingsStore.roomNoKey,
+      SettingsStore.roomRefKey,
+      SettingsStore.balanceKey,
+      SettingsStore.scheduleKey,
+      SettingsStore.examScheduleKey,
+      SettingsStore.semesterStartKey,
+      SettingsStore.semesterStartForKey,
+      SettingsStore.scheduleAutoSyncAttemptKey,
+    ]) {
+      expect(prefs.get(key), isNull, reason: key);
+    }
+
+    final restarted = SettingsStore(prefs, credentials);
+    await restarted.load();
+    expect(restarted.isConfigured, isFalse);
+    expect(restarted.account, isEmpty);
+    expect(restarted.password, isEmpty);
+    expect(restarted.roomNo, isEmpty);
+    expect(restarted.schedule, isNull);
+    expect(await restarted.readScheduleCookies(), isNull);
+  });
+
   test('reload restores credentials, room, schedule and cookies', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();

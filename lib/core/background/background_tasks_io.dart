@@ -14,6 +14,9 @@ import '../../data/exam_refresh.dart';
 import '../../data/electricity_api.dart';
 import '../../data/electricity_service.dart';
 import '../../data/schedule_api.dart';
+import '../../features/aiclass/data/ai_class_store.dart';
+import '../../features/aiclass/data/ai_reminder_scheduler.dart';
+import '../../features/tasks/task_store.dart';
 import '../../features/weather/weather_service.dart';
 import '../storage/settings_store.dart';
 import '../schedule/sync_window.dart';
@@ -50,6 +53,7 @@ Future<void> _refreshWidgets({bool electricityOnly = false}) async {
     SecureCredentialStore(),
     widgets: WidgetPublisher(),
   );
+  AiClassStore? aiClass;
   try {
     await store.load();
     final academic = electricityOnly ? null : AcademicService(store: store);
@@ -59,8 +63,32 @@ Future<void> _refreshWidgets({bool electricityOnly = false}) async {
         electricityOnly: electricityOnly,
         academic: academic,
       );
+      if (!electricityOnly) {
+        aiClass = AiClassStore(
+          settings: store,
+          prefs: prefs,
+          scheduler: LocalAiReminderScheduler(),
+        );
+        try {
+          await aiClass.initialize(autoSync: false);
+          await aiClass.refresh();
+        } catch (_) {
+          // AI课堂同步失败不影响其他后台刷新。
+        }
+        if (aiClass.isLoaded && aiClass.messages.isNotEmpty) {
+          final tasks = TaskStore(store, publish: (_) async {});
+          try {
+            await tasks.importAiHomework(aiClass.messages);
+          } catch (_) {
+            // 作业镜像写入失败不影响其他后台刷新。
+          } finally {
+            tasks.dispose();
+          }
+        }
+      }
     } finally {
       academic?.dispose();
+      aiClass?.dispose();
     }
   } finally {
     store.dispose();

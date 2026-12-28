@@ -315,9 +315,11 @@ class _WidgetEditorState extends State<_WidgetEditor> {
         : prefix == 'dark:'
         ? Brightness.dark
         : Brightness.light;
-    final colors =
-        (palette ?? AppPalette.lookup(appPalette.value) ?? AppPalette.cream)
-            .colors(brightness);
+    final custom = customThemeColor(appPalette.value);
+    final appPaletteValue =
+        AppPalette.lookup(appPalette.value) ??
+        (custom == null ? AppPalette.cream : AppPalette.nearestTo(custom));
+    final colors = (palette ?? appPaletteValue).colors(brightness);
     Widget toggle(String name, bool value, ValueChanged<bool> change) =>
         SwitchListTile(
           contentPadding: EdgeInsets.zero,

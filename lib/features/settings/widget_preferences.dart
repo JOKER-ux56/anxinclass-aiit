@@ -116,10 +116,11 @@ class _WidgetPreviewBuilderState extends State<WidgetPreviewBuilder> {
     builder: (context, _) {
       final look = _look.value;
       final brightness = _brightness(context, look);
+      final custom = customThemeColor(appPalette.value);
       final palette =
           look.palette ??
           AppPalette.lookup(appPalette.value) ??
-          AppPalette.cream;
+          (custom == null ? AppPalette.cream : AppPalette.nearestTo(custom));
       final colors = palette.colors(brightness);
       final alpha = look.opacity * 255 ~/ 100;
       return widget.builder(context, (

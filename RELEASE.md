@@ -46,14 +46,10 @@ Get-Content -Raw "$dir\ANDROID_KEY_PASSWORD.txt" | gh secret set ANDROID_KEY_PAS
 在 `D:\anxtool\app` 使用已安装的 Flutter/JDK。签名材料已配置，不需要额外传口令：
 
 ```powershell
-flutter build apk --release --no-pub --dart-define=NEWCLASS_USAGE=false
+flutter build apk --release --no-pub --dart-define=NEWCLASS_USAGE=false --dart-define=ANXIN_UPDATE_REPOSITORY=JOKER-ux56/anxinclass-aiit
 ```
 
-如需让本机构建的包内置某个公开更新源，再追加：
-
-```powershell
---dart-define=ANXIN_UPDATE_REPOSITORY=JOKER-ux56/anxinclass-aiit
-```
+正式包必须同时传入上面的仓库 define，否则应用内自动更新没有内置更新源。GitHub Actions 会自动使用当前仓库名。
 
 正式 APK 位于 `build\app\outputs\flutter-apk\app-release.apk`。没有 `android/app/key.properties` 时 Gradle 会退回调试签名，因此不能把那种产物当作正式包；CI 工作流会检查证书并拒绝发布 `CN=Android Debug`。
 
@@ -88,5 +84,5 @@ https://github.com/JOKER-ux56/anxinclass-aiit/releases/download/latest/newclass.
 
 - 只有 `versionCode` 更高、版本名/大小/摘要匹配且签名与原安装一致的 APK 才能覆盖安装。
 - 当前调试签名包与正式签名包证书不同。第一次切到正式版必须先卸载旧调试版，再安装正式签名版。
-- 正式版 1.10.4 的 `versionCode` 为 44。以后发布必须使用同一 `anxinclass-release.p12`，并继续提高版本号。
+- 正式版 1.10.4 的 `versionCode` 为 44，2.10.1 为 21001。以后发布必须使用同一正式发布密钥，并继续提高版本号。
 - `latest` 是滚动发行标签，仓库最新的 `version.json` 与 `newclass.apk` 必须来自同一次工作流，不能单独替换其中一个。

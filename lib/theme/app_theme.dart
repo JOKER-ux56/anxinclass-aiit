@@ -7,6 +7,40 @@ abstract final class AppTheme {
       _build(Brightness.light, palette);
   static ThemeData dark([String? palette]) => _build(Brightness.dark, palette);
 
+  static Color _onColor(Color background) {
+    final luminance = background.computeLuminance();
+    final onWhite = 1.05 / (luminance + .05);
+    final onBlack = (luminance + .05) / .05;
+    return onWhite >= onBlack ? Colors.white : Colors.black;
+  }
+
+  static ColorScheme _customScheme(Brightness brightness, Color accent) {
+    final dark = brightness == Brightness.dark;
+    final tone = PaletteColors.fromAccent(accent, brightness);
+    Color surface(double amount) => Color.lerp(tone.paper, tone.accent, amount)!;
+    return ColorScheme.fromSeed(
+      seedColor: tone.accent,
+      brightness: brightness,
+    ).copyWith(
+      surface: dark ? Color.lerp(tone.paper, Colors.black, .28) : surface(.04),
+      onSurface: tone.ink,
+      onSurfaceVariant: tone.muted,
+      surfaceContainerLowest: tone.paper,
+      surfaceContainerLow: surface(.055),
+      surfaceContainer: surface(.085),
+      surfaceContainerHigh: surface(.12),
+      surfaceContainerHighest: surface(.16),
+      primary: tone.accent,
+      onPrimary: _onColor(tone.accent),
+      surfaceTint: tone.accent,
+      primaryContainer: tone.header,
+      onPrimaryContainer: tone.ink,
+      error: tone.error,
+      onError: _onColor(tone.error),
+      outlineVariant: surface(.24),
+    );
+  }
+
   static ColorScheme _scheme(Brightness brightness, AppPalette palette) {
     final dark = brightness == Brightness.dark;
     if (palette == AppPalette.sky) {
@@ -92,10 +126,13 @@ abstract final class AppTheme {
   }
 
   static ThemeData _build(Brightness brightness, String? palette) {
-    final colors = _scheme(
-      brightness,
-      AppPalette.lookup(palette) ?? AppPalette.standard,
-    );
+    final custom = customThemeColor(palette);
+    final colors = custom != null
+        ? _customScheme(brightness, custom)
+        : _scheme(
+            brightness,
+            AppPalette.lookup(palette) ?? AppPalette.standard,
+          );
     final base = ThemeData(useMaterial3: true, colorScheme: colors);
     final text = base.textTheme.apply(
       bodyColor: colors.onSurface,

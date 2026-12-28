@@ -3,8 +3,14 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../core/models/exam_schedule.dart';
+import '../core/schedule/sync_window.dart';
 import '../core/storage/settings_store.dart';
 import 'exam_schedule_api.dart';
+
+DateTime _beijingDate(DateTime instant) {
+  final wall = instant.toUtc().add(const Duration(hours: 8));
+  return DateTime.utc(wall.year, wall.month, wall.day);
+}
 
 /// 门户排考查询状态与离线缓存协调器。
 class ExamScheduleService extends ChangeNotifier {
@@ -26,6 +32,18 @@ class ExamScheduleService extends ChangeNotifier {
   ExamScheduleSnapshot? get snapshot => store.examSchedule;
   bool get loading => _loading;
   String? get error => _error;
+
+  /// 自动同步每天最多成功刷新一次；学期变化或首次使用时立即刷新。
+  Future<bool> refreshIfStale({String? term}) async {
+    if (ScheduleWindow.paused(clock())) return false;
+    final latest = snapshot;
+    if (latest != null &&
+        (term == null || latest.termCode == term) &&
+        _beijingDate(latest.fetchedAt) == _beijingDate(clock())) {
+      return false;
+    }
+    return refresh();
+  }
 
   Future<bool> refresh() {
     final running = _inFlight;

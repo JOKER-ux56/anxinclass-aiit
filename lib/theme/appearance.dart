@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/widgets/widget_data.dart';
 import 'background_settings.dart';
 import 'palette.dart';
+import 'theme_color_picker.dart';
 
 const _appPaletteKey = 'app_palette';
 const _liquidGlassKey = 'liquid_glass_enabled';
@@ -29,9 +30,7 @@ Future<void> loadAppearance({bool syncWidgets = true}) async {
     // Unavailable preferences must not prevent startup.
   }
   final key = prefs?.get(_appPaletteKey);
-  appPalette.value =
-      (AppPalette.lookup(key is String ? key : null) ?? AppPalette.standard)
-          .name;
+  appPalette.value = normalizeAppPaletteKey(key is String ? key : null);
   liquidGlassEnabled.value = prefs?.get(_liquidGlassKey) != false;
   _interactionRefreshEnabled.value =
       _isAndroid && prefs?.get(_interactionRefreshKey) == true;
@@ -55,7 +54,17 @@ Future<void> _applyInteractionRefresh(bool enabled) async {
   }
 }
 
-Future<void> syncWidgetPalette() => _syncWidgets(appPalette.value);
+String _widgetPaletteKey(String? key) {
+  final preset = AppPalette.lookup(key);
+  if (preset != null) return preset.name;
+  final custom = customThemeColor(key);
+  return custom == null
+      ? AppPalette.standard.name
+      : AppPalette.nearestTo(custom).name;
+}
+
+Future<void> syncWidgetPalette() =>
+    _syncWidgets(_widgetPaletteKey(appPalette.value));
 
 Future<void> refreshAppearanceWidgets() => Future.wait([
   for (final provider in [
@@ -131,16 +140,28 @@ class _AppearancePreferencesState extends State<AppearancePreferences> {
     ),
   );
 
-  Future<void> _select(AppPalette palette) async {
-    if (_saving || appPalette.value == palette.name) return;
+  Future<void> _select(AppPalette palette) => _applyTheme(palette.name);
+
+  Future<void> _pickCustomColor() async {
+    if (_saving) return;
+    final initial =
+        customThemeColor(appPalette.value) ??
+        Theme.of(context).colorScheme.primary;
+    final picked = await showThemeColorPicker(context, initial: initial);
+    if (!mounted || picked == null) return;
+    await _applyTheme(customThemeKey(picked));
+  }
+
+  Future<void> _applyTheme(String key) async {
+    if (_saving || appPalette.value == key) return;
     _saving = true;
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (!await prefs.setString(_appPaletteKey, palette.name)) {
+      if (!await prefs.setString(_appPaletteKey, key)) {
         throw StateError('无法保存应用主题');
       }
-      appPalette.value = palette.name;
-      await _syncWidgets(palette.name);
+      appPalette.value = key;
+      await _syncWidgets(_widgetPaletteKey(key));
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -177,22 +198,53 @@ class _AppearancePreferencesState extends State<AppearancePreferences> {
             const SizedBox(height: 8),
             ValueListenableBuilder<String>(
               valueListenable: appPalette,
-              builder: (context, selected, _) => Wrap(
-                spacing: 8,
-                children: [
-                  for (final palette in AppPalette.values)
-                    ChoiceChip(
-                      label: Text(palette.label),
-                      selected: selected == palette.name,
-                      avatar: CircleAvatar(
-                        backgroundColor: palette
-                            .colors(theme.brightness)
-                            .accent,
-                      ),
-                      onSelected: (_) => _select(palette),
+              builder: (context, selected, _) {
+                final custom = customThemeColor(selected);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final palette in AppPalette.values)
+                          ChoiceChip(
+                            label: Text(palette.label),
+                            selected: selected == palette.name,
+                            avatar: CircleAvatar(
+                              backgroundColor: palette
+                                  .colors(theme.brightness)
+                                  .accent,
+                            ),
+                            onSelected: (_) => _select(palette),
+                          ),
+                      ],
                     ),
-                ],
-              ),
+                    const SizedBox(height: 8),
+                    ChoiceChip(
+                      key: const ValueKey('custom-theme-color'),
+                      label: const Text('自定义颜色'),
+                      selected: custom != null,
+                      avatar: CircleAvatar(
+                        backgroundColor: custom == null
+                            ? scheme.primaryContainer
+                            : PaletteColors.fromAccent(
+                                custom,
+                                theme.brightness,
+                              ).accent,
+                        child: custom == null
+                            ? Icon(
+                                Icons.palette_outlined,
+                                size: 16,
+                                color: scheme.onPrimaryContainer,
+                              )
+                            : null,
+                      ),
+                      onSelected: (_) => _pickCustomColor(),
+                    ),
+                  ],
+                );
+              },
             ),
             const Divider(),
             _switchTile(

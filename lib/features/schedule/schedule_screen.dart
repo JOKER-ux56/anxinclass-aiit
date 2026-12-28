@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:intl/intl.dart';
@@ -15,6 +15,7 @@ import '../../core/ui/clocktower_art.dart';
 import '../../data/captcha_ocr.dart';
 import '../../data/schedule_api.dart';
 import '../../data/academic_service.dart';
+import '../../data/exam_schedule_service.dart';
 import '../../data/exam_refresh.dart';
 import '../../data/schedule_service.dart';
 import '../../data/pickup_history.dart';
@@ -167,8 +168,11 @@ class _ScheduleScreenState extends State<ScheduleScreen>
       _store.schedule?.semester ?? AcademicTerm.current(widget.now());
   DateTime? get _displayStart {
     if (_store.schedule != null) return _store.semesterStart;
-    final data = context.read<AcademicService?>()?.cachedExams(_term);
-    if (data == null || !data.exams.any((exam) => exam.start != null)) {
+    final data = TimetableExams.forTerm(
+      context.read<ExamScheduleService?>()?.snapshot,
+      _term,
+    );
+    if (!TimetableExams.hasDated(data)) {
       return null;
     }
     return _store.semesterStart ?? SemesterCalendar.defaultStart(_term);
@@ -176,7 +180,10 @@ class _ScheduleScreenState extends State<ScheduleScreen>
 
   int get _maxWeek => TimetableExams.maxWeek(
     _store,
-    context.read<AcademicService?>()?.cachedExams(_term),
+    TimetableExams.forTerm(
+      context.read<ExamScheduleService?>()?.snapshot,
+      _term,
+    ),
   );
 
   int _displayWeek(DateTime now) {
@@ -259,9 +266,17 @@ var data = await _scheduleService.trySilentSync();
       if (mounted && succeeded && _store.revision == revision) {
         // First login creates the session. Start only after releasing the timetable lease.
         final academic = context.read<AcademicService?>();
-        if (academic != null) {
-          unawaited(refreshDailyExams(academic, clock: widget.now));
-        }
+        final examSchedules = context.read<ExamScheduleService?>();
+        unawaited(() async {
+          try {
+            if (academic != null) {
+              await refreshDailyExams(academic, clock: widget.now);
+            }
+            if (mounted && _store.revision == revision) {
+              await examSchedules?.refresh();
+            }
+          } catch (_) {}
+        }());
       }
       if (mounted) setState(() => _syncing = false);
     }
@@ -412,8 +427,7 @@ var data = await _scheduleService.trySilentSync();
             now: now,
           );
     final colors = Theme.of(context).colorScheme;
-    final hasData =
-        schedule != null || (exams?.exams.any((e) => e.start != null) ?? false);
+    final hasData = schedule != null || TimetableExams.hasDated(exams);
     final first = _weekStart(now);
     final date = DateFormat('M月d日');
     final sync = _syncing

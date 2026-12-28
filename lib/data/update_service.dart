@@ -220,29 +220,80 @@ class UpdateService {
 
   static const _channel = MethodChannel('newclass/native');
   static const _maxMetadata = 1024 * 1024;
+  static const _maxRedirects = 5;
+  static const _redirectStatuses = {301, 302, 303, 307, 308};
+  static const _proxyHosts = {
+    'v4.gh-proxy.org',
+    'gh-proxy.org',
+    'v6.gh-proxy.org',
+    'cdn.gh-proxy.org',
+  };
   final http.Client _client;
   final Duration timeout;
 
-  Future<String> _read(Uri url, Future<void> abort) async {
-    final uri = url.replace(
-      queryParameters: {'_t': '${DateTime.now().millisecondsSinceEpoch}'},
-    );
-    final request = http.AbortableRequest('GET', uri, abortTrigger: abort)
-      ..followRedirects = false
-      ..headers.addAll({
-        'Accept': url.path.endsWith('.md') ? 'text/plain' : 'application/json',
-        'Cache-Control': 'no-cache',
-      });
-    final response = await _client.send(request);
-    final bytes = BytesBuilder(copy: false);
-    await for (final chunk in response.stream) {
-      if (response.statusCode != 200 ||
-          bytes.length + chunk.length > _maxMetadata) {
-        throw const UpdateException('更新信息异常');
-      }
-      bytes.add(chunk);
+  /// GitHub release assets always answer with a short-lived signed redirect.
+  /// Follow only HTTPS 443 targets on GitHub, its asset CDN, or the legacy
+  /// proxy hosts; never forward the cache-busting query to the signed URL.
+  static bool _isAllowedRedirect(Uri target) {
+    if (!target.isAbsolute ||
+        target.scheme != 'https' ||
+        target.host.isEmpty ||
+        target.userInfo.isNotEmpty ||
+        target.port != 443) {
+      return false;
     }
-    return utf8.decode(bytes.takeBytes());
+    final host = target.host.toLowerCase();
+    return host == 'github.com' ||
+        host.endsWith('.githubusercontent.com') ||
+        _proxyHosts.contains(host);
+  }
+
+  Future<String> _read(Uri url, Future<void> abort) async {
+    var target = url.replace(
+      queryParameters: {
+        ...url.queryParameters,
+        '_t': '${DateTime.now().millisecondsSinceEpoch}',
+      },
+    );
+    for (var redirects = 0; ; redirects++) {
+      final request = http.AbortableRequest('GET', target, abortTrigger: abort)
+        ..followRedirects = false
+        ..headers.addAll({
+          'Accept': url.path.endsWith('.md')
+              ? 'text/plain'
+              : 'application/json',
+          'Cache-Control': 'no-cache',
+        });
+      final response = await _client.send(request);
+      if (_redirectStatuses.contains(response.statusCode)) {
+        final location = response.headers['location']?.trim() ?? '';
+        await response.stream.drain<void>();
+        if (redirects >= _maxRedirects) {
+          throw const UpdateException('更新信息异常');
+        }
+        if (location.isEmpty) throw const UpdateException('更新信息异常');
+        final Uri next;
+        try {
+          next = target.resolve(location);
+        } on FormatException {
+          throw const UpdateException('更新信息异常');
+        }
+        if (!_isAllowedRedirect(next)) {
+          throw const UpdateException('更新信息异常');
+        }
+        target = next;
+        continue;
+      }
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in response.stream) {
+        if (response.statusCode != 200 ||
+            bytes.length + chunk.length > _maxMetadata) {
+          throw const UpdateException('更新信息异常');
+        }
+        bytes.add(chunk);
+      }
+      return utf8.decode(bytes.takeBytes());
+    }
   }
 
   Future<UpdateInfo> fetchLatest({

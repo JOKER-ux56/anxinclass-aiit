@@ -63,6 +63,8 @@ enum TaskPriority {
   final String label;
 }
 
+enum TaskOrigin { local, aiClassroom }
+
 class TaskSubtask {
   TaskSubtask(String title, {this.done = false}) : title = title.trim() {
     if (this.title.isEmpty) throw const FormatException('子任务标题不能为空');
@@ -90,8 +92,12 @@ class TaskItem {
     Iterable<TaskSubtask> subtasks = const [],
     Iterable<String> images = const [],
     Iterable<String> documents = const [],
+    this.origin = TaskOrigin.local,
+    String sourceName = '',
+    this.dueKnown = true,
   }) : id = id ?? _newId(),
        title = title.trim(),
+       sourceName = sourceName.trim(),
        subtasks = List.unmodifiable(subtasks),
        documents = List.unmodifiable(documents),
        images = List.unmodifiable(images) {
@@ -120,6 +126,9 @@ class TaskItem {
   final List<TaskSubtask> subtasks;
   final List<String> images;
   final List<String> documents;
+  final TaskOrigin origin;
+  final String sourceName;
+  final bool dueKnown;
 
   Iterable<String> get attachments => images.followedBy(documents);
   int get completedSteps => subtasks.where((step) => step.done).length;
@@ -147,8 +156,11 @@ class TaskItem {
 
   TaskItem postponed(DateTime deadline) {
     if (done || !deadline.isAfter(due)) throw StateError('只可延后未完成待办');
-    return _copy(deadline: deadline, repeat: weekly);
+    return _copy(deadline: deadline, repeat: weekly, known: true);
   }
+
+  TaskItem withKnownDeadline(DateTime deadline) =>
+      _copy(deadline: deadline, repeat: weekly, known: true);
 
   TaskItem _copy({
     bool newId = false,
@@ -156,6 +168,7 @@ class TaskItem {
     bool resetSteps = false,
     DateTime? completed,
     DateTime? deadline,
+    bool? known,
   }) => TaskItem(
     id: newId ? null : id,
     title: title,
@@ -168,6 +181,9 @@ class TaskItem {
     subtasks: resetSteps ? subtasks.map((s) => TaskSubtask(s.title)) : subtasks,
     images: images,
     documents: documents,
+    origin: origin,
+    sourceName: sourceName,
+    dueKnown: known ?? dueKnown,
   );
 
   Map<String, dynamic> projection() => {
@@ -189,6 +205,9 @@ class TaskItem {
     'documents': documents,
     'priority': priority.name,
     'subtasks': subtasks.map((s) => s.toJson()).toList(),
+    'origin': origin.name,
+    'sourceName': sourceName,
+    'dueKnown': dueKnown,
   };
 
   factory TaskItem.fromJson(Map<String, dynamic> json) => TaskItem(
@@ -211,5 +230,8 @@ class TaskItem {
     subtasks: (json['subtasks'] as List? ?? const [])
         .cast<Map<String, dynamic>>()
         .map(TaskSubtask.fromJson),
+    origin: TaskOrigin.values.byName(json['origin'] as String? ?? 'local'),
+    sourceName: json['sourceName'] as String? ?? '',
+    dueKnown: json['dueKnown'] as bool? ?? true,
   );
 }

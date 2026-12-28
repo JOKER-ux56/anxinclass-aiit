@@ -136,7 +136,10 @@ class _WallpaperPageState extends State<WallpaperPage> {
     );
     final size = wallpaperSize(MediaQuery.sizeOf(context));
     final theme = Theme.of(context);
-    final palette = AppPalette.lookup(appPalette.value) ?? AppPalette.cream;
+    final custom = customThemeColor(appPalette.value);
+    final palette =
+        AppPalette.lookup(appPalette.value) ??
+        (custom == null ? AppPalette.cream : AppPalette.nearestTo(custom));
     final target = _target;
     final photo = _photo;
     final painter = target == null || data == null

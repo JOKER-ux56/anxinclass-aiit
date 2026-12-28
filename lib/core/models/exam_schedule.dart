@@ -78,6 +78,18 @@ class ExamScheduleSnapshot {
   final List<ExamScheduleItem> items;
   final DateTime fetchedAt;
 
+  /// 与教务课表的学期键（如 `2026-2027-1`）对齐。
+  String get termCode {
+    final year = schoolYear.trim();
+    final term = semester.trim();
+    if (RegExp(r'^\d{4}-\d{4}-[12]$').hasMatch(term)) return term;
+    if (RegExp(r'^\d{4}-\d{4}$').hasMatch(year) &&
+        RegExp(r'^[12]$').hasMatch(term)) {
+      return '$year-$term';
+    }
+    return '';
+  }
+
   String get termLabel {
     final sem = switch (semester.trim()) {
       '1' => '第一学期',

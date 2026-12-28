@@ -6,7 +6,7 @@ class TaskWeekStats {
     final end = DateUtils.addDaysToDate(start, 7);
     bool inWeek(DateTime time) => !time.isBefore(start) && time.isBefore(end);
     for (final task in tasks) {
-      if (inWeek(task.due)) {
+      if (task.dueKnown && inWeek(task.due)) {
         due++;
         if (task.done) finished++;
         if (!task.done && task.due.isBefore(now)) overdue++;
@@ -208,6 +208,7 @@ class _TaskViewsState extends State<_TaskViews> {
     final offset = first.weekday - 1;
     final entries = <int, List<TaskItem>>{};
     for (final task in tasks) {
+      if (!task.dueKnown) continue;
       if (DateUtils.isSameMonth(task.due, first)) {
         (entries[task.due.day] ??= []).add(task);
       }

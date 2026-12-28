@@ -78,6 +78,7 @@ class _TaskEditorState extends State<_TaskEditor> {
   final _copies = <String>{};
   late TaskCourse? _course = widget.original?.course ?? widget.course;
   late DateTime _due;
+  late bool _dueKnown = widget.original?.dueKnown ?? true;
   late bool _weekly = widget.original?.weekly ?? false;
   bool _busy = false;
   bool _required = false;
@@ -120,6 +121,9 @@ class _TaskEditorState extends State<_TaskEditor> {
         documents: _documents,
         priority: _priority,
         subtasks: _steps,
+        origin: original?.origin ?? TaskOrigin.local,
+        sourceName: original?.sourceName ?? '',
+        dueKnown: _dueKnown,
       );
       await widget.store.save(widget.owner, task, original: original);
       if (mounted && _current) Navigator.pop(context);
@@ -246,15 +250,16 @@ class _TaskEditorState extends State<_TaskEditor> {
       lastDate: DateTime(9999, 12, 31),
     );
     if (_current && date != null) {
-      setState(
-        () => _due = DateTime(
+      setState(() {
+        _due = DateTime(
           date.year,
           date.month,
           date.day,
           _due.hour,
           _due.minute,
-        ),
-      );
+        );
+        _dueKnown = true;
+      });
     }
   }
 
@@ -264,15 +269,16 @@ class _TaskEditorState extends State<_TaskEditor> {
       initialTime: TimeOfDay.fromDateTime(_due),
     );
     if (_current && time != null) {
-      setState(
-        () => _due = DateTime(
+      setState(() {
+        _due = DateTime(
           _due.year,
           _due.month,
           _due.day,
           time.hour,
           time.minute,
-        ),
-      );
+        );
+        _dueKnown = true;
+      });
     }
   }
 

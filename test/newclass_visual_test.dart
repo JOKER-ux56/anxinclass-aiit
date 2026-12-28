@@ -220,7 +220,6 @@ void main() {
         for (final (page, marker) in [
           ('week', '第 7 周'),
           ('study', '今日到期 1 项'),
-          ('campus', '校园地图'),
           ('settings', '教务登录'),
         ]) {
           await tester.tap(find.byKey(ValueKey('main-$page')));

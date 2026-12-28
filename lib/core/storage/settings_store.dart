@@ -839,6 +839,23 @@ class SettingsStore extends ChangeNotifier {
     });
   }
 
+  Future<void> logout() => _write(() async {
+    await _credentials.clear();
+    await _invalidateSession();
+    await _clearScheduleCache();
+    schedulePreferences = const SchedulePreferences();
+    _preferencesSource = null;
+    await _clearRoomCache();
+    roomNo = '';
+    account = '';
+    password = '';
+    await _prefs.remove(roomNoKey);
+    await _prefs.remove(_scheduleLease);
+    await _prefs.remove(_rejectedRevision);
+    await _publishSchedule();
+    notifyListeners();
+  });
+
   Future<void> updateRoomNo(String value) => _write(() async {
     final trimmed = value.trim();
     if (!isValidRoomNo(trimmed) || trimmed == roomNo) return;

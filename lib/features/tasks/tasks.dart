@@ -65,6 +65,11 @@ String _deadline(DateTime due, DateTime now) {
   return '$date ${_time(due)}';
 }
 
+String _aiSourceLabel(TaskItem item) {
+  final source = item.sourceName.trim();
+  return source.isEmpty || source == 'AI课堂' ? 'AI课堂' : 'AI课堂 · $source';
+}
+
 String _courseLabel(TaskCourse link, ScheduleData? schedule) {
   final current = link.resolve(schedule);
   return current == null
@@ -164,6 +169,7 @@ class _TaskList extends StatelessWidget {
   String _section(TaskItem item) {
     if (byPriority) return '${item.priority.label}优先级';
     if (done) return '${_date(item.completedAt!)} 完成';
+    if (!item.dueKnown) return '截止时间待确认';
     if (item.due.isBefore(now)) return '已逾期';
     return DateUtils.isSameDay(item.due, now) ? '今天截止' : '稍后截止';
   }
@@ -255,7 +261,13 @@ class TasksCard extends StatelessWidget {
               builder: (items) {
                 final tomorrow = DateUtils.addDaysToDate(now, 1);
                 final due = items
-                    .where((t) => !t.done && t.due.isBefore(tomorrow))
+                    .where(
+                      (t) =>
+                          !t.done &&
+                          (!t.dueKnown ||
+                              t.origin == TaskOrigin.aiClassroom ||
+                              t.due.isBefore(tomorrow)),
+                    )
                     .toList();
                 if (due.isEmpty) {
                   return const Padding(
@@ -308,6 +320,10 @@ class _TaskRow extends StatelessWidget {
     TaskSession owner, {
     bool delete = false,
   }) async {
+    if (delete && item.origin == TaskOrigin.aiClassroom) {
+      _message(context, 'AI课堂作业会随账号同步，不能在此删除');
+      return;
+    }
     if (delete) {
       final confirmed = await showDialog<bool>(
         context: context,
@@ -342,11 +358,12 @@ class _TaskRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final owner = store.session;
-    final late = !item.done && item.due.isBefore(now);
+    final late = !item.done && item.dueKnown && item.due.isBefore(now);
     final details = [
+      if (item.origin == TaskOrigin.aiClassroom) _aiSourceLabel(item),
       if (item.priority != TaskPriority.normal) '${item.priority.label}优先级',
       if (late) '逾期',
-      _deadline(item.due, now),
+      if (item.dueKnown) _deadline(item.due, now) else '截止待定',
       if (item.weekly) '每周',
       if (item.subtasks.isNotEmpty)
         '子任务 ${item.completedSteps}/${item.subtasks.length}',
@@ -366,7 +383,9 @@ class _TaskRow extends StatelessWidget {
       final colors = theme.colorScheme;
       final dark = theme.brightness == Brightness.dark;
       final due = item.due;
-      final dueLabel = late
+      final dueLabel = !item.dueKnown
+          ? '截止待定'
+          : late
           ? '逾期 · ${_deadline(due, now)}'
           : due.hour >= 18 && DateUtils.isSameDay(due, now)
           ? '今晚 ${_time(due)}'
@@ -395,6 +414,7 @@ class _TaskRow extends StatelessWidget {
         ),
       );
       final meta = [
+        if (item.origin == TaskOrigin.aiClassroom) _aiSourceLabel(item),
         if (item.priority != TaskPriority.normal) '${item.priority.label}优先级',
         if (item.weekly) '每周',
         if (item.subtasks.isNotEmpty)
@@ -466,42 +486,45 @@ class _TaskRow extends StatelessWidget {
         ],
       ),
       onTap: () => _edit(context, store, original: item),
-      trailing: PopupMenuButton<int>(
-        tooltip: '更多操作',
-        itemBuilder: (_) => [
-          if (!item.done) ...[
-            if (item.weekly)
-              const PopupMenuItem<int>(
-                enabled: false,
-                child: Text('延期将同步调整后续每周截止时间'),
-              ),
-            const PopupMenuItem(value: 1, child: Text('延期 1 小时')),
-            const PopupMenuItem(value: 24, child: Text('延期 1 天')),
-            const PopupMenuItem(value: 168, child: Text('延期 1 周')),
-          ],
-          const PopupMenuItem(value: 0, child: Text('删除待办')),
-        ],
-        onSelected: (hours) async {
-          if (hours == 0) {
-            await _change(context, owner, delete: true);
-            return;
-          }
-          final now = store.clock();
-          final base = item.due.isAfter(now) ? item.due : now;
-          final due = DateTime(
-            base.year,
-            base.month,
-            base.day,
-            base.hour + hours,
-            base.minute,
-          );
-          try {
-            await store.postpone(owner, item, due);
-          } catch (_) {
-            if (context.mounted) _message(context, '延期失败，请重新打开待办');
-          }
-        },
-      ),
+      trailing: item.done && item.origin == TaskOrigin.aiClassroom
+          ? null
+          : PopupMenuButton<int>(
+              tooltip: '更多操作',
+              itemBuilder: (_) => [
+                if (!item.done) ...[
+                  if (item.weekly)
+                    const PopupMenuItem<int>(
+                      enabled: false,
+                      child: Text('延期将同步调整后续每周截止时间'),
+                    ),
+                  const PopupMenuItem(value: 1, child: Text('延期 1 小时')),
+                  const PopupMenuItem(value: 24, child: Text('延期 1 天')),
+                  const PopupMenuItem(value: 168, child: Text('延期 1 周')),
+                ],
+                if (item.origin != TaskOrigin.aiClassroom)
+                  const PopupMenuItem(value: 0, child: Text('删除待办')),
+              ],
+              onSelected: (hours) async {
+                if (hours == 0) {
+                  await _change(context, owner, delete: true);
+                  return;
+                }
+                final now = store.clock();
+                final base = item.due.isAfter(now) ? item.due : now;
+                final due = DateTime(
+                  base.year,
+                  base.month,
+                  base.day,
+                  base.hour + hours,
+                  base.minute,
+                );
+                try {
+                  await store.postpone(owner, item, due);
+                } catch (_) {
+                  if (context.mounted) _message(context, '延期失败，请重新打开待办');
+                }
+              },
+            ),
     );
   }
 }

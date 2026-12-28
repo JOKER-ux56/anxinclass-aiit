@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/rendering.dart'
-    show RenderAnimatedOpacity, RenderOpacity;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -9,6 +7,8 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:anxinclass/app.dart';
 import 'package:anxinclass/features/academic/academic_page.dart';
+import 'package:anxinclass/features/academic/exam_schedule_page.dart';
+import 'package:anxinclass/features/aiclass/ui/ai_homework_page.dart';
 import 'package:anxinclass/core/models/course.dart';
 import 'package:anxinclass/core/models/schedule_data.dart';
 import 'package:anxinclass/core/storage/settings_store.dart';
@@ -19,8 +19,6 @@ import 'package:anxinclass/data/schedule_service.dart';
 import 'package:anxinclass/features/calendar/campus_calendar.dart';
 import 'package:anxinclass/features/campus/campus_map.dart';
 import 'package:anxinclass/features/campus/campus_screen.dart';
-import 'package:anxinclass/features/classrooms/classrooms.dart';
-import 'package:anxinclass/features/friends/friends.dart';
 import 'package:anxinclass/features/report/semester_report.dart';
 import 'package:anxinclass/features/schedule/home_layout.dart';
 import 'package:anxinclass/features/schedule/insights.dart';
@@ -42,12 +40,10 @@ const _mainLabels = {
   'today': '今日课表',
   'week': '课表',
   'study': '学习',
-  'campus': '校园',
   'settings': '设置',
 };
 
 Finder _mainTab(String name) => find.byKey(ValueKey('main-$name'));
-Finder _campusTab(String name) => find.byKey(ValueKey('campus-$name'));
 final _mainIndicator = find.byKey(const ValueKey('main-indicator'));
 
 void _expectMainSelected(WidgetTester tester, String name) {
@@ -74,23 +70,6 @@ void _expectIndicatorAt(WidgetTester tester, String name) {
     _indicatorX(tester),
     closeTo(tester.getCenter(_mainTab(name)).dx, 0.5),
   );
-}
-
-double _pageOpacity(WidgetTester tester, Finder page) {
-  // Include the transition around the page and any enclosing route opacity.
-  var opacity = 1.0;
-  for (
-    var parent = tester.renderObject(page).parent;
-    parent != null;
-    parent = parent.parent
-  ) {
-    opacity *= switch (parent) {
-      RenderAnimatedOpacity(:final opacity) => opacity.value,
-      RenderOpacity(:final opacity) => opacity,
-      _ => 1.0,
-    };
-  }
-  return opacity;
 }
 
 Future<void> _tap(WidgetTester tester, Finder finder) async {
@@ -193,26 +172,21 @@ void main() {
     }
 
     final fields = find.byType(TextField);
-    expect(fields, findsNWidgets(3));
+    expect(fields, findsNWidgets(2));
     await tester.enterText(fields.at(0), 'testuser');
     await tester.enterText(fields.at(1), 'secret');
-    await tester.enterText(fields.at(2), '2620');
     await tester.pump();
 
     await _tap(tester, find.text('开始使用'));
 
     expect(store.isConfigured, isTrue);
+    expect(store.roomNo, isEmpty);
     _expectMainSelected(tester, 'today');
-    for (final name in ['week', 'study', 'settings', 'campus']) {
+    for (final name in ['week', 'study', 'settings']) {
       await _tap(tester, _mainTab(name));
       _expectMainSelected(tester, name);
     }
-    for (final name in ['overview', 'electricity', 'identity', 'pickup']) {
-      expect(_campusTab(name), findsOneWidget);
-    }
-    await _tap(tester, _campusTab('pickup'));
-    expect(find.text('订单号'), findsOneWidget);
-    expect(find.text('查询').hitTestable(), findsOneWidget);
+    expect(_mainTab('campus'), findsNothing);
   });
 
   testWidgets(
@@ -275,6 +249,34 @@ void main() {
       TargetPlatform.iOS,
     }),
   );
+
+  testWidgets('settings can cancel or confirm logout and returns to setup', (
+    tester,
+  ) async {
+    final store = await _pumpApp(tester, configured: true);
+    await store.saveScheduleCookies('{"session":"synthetic"}');
+    await _tap(tester, _mainTab('settings'));
+    await tester.ensureVisible(find.text('退出登录'));
+    await tester.pumpAndSettle();
+
+    await _tap(tester, find.text('退出登录'));
+    expect(find.text('要退出当前教务账号吗？'), findsOneWidget);
+    await _tap(tester, find.text('取消'));
+    expect(store.isConfigured, isTrue);
+    expect(await store.readScheduleCookies(), isNotNull);
+    expect(_mainTab('settings'), findsOneWidget);
+
+    await _tap(tester, find.text('退出登录'));
+    await _tap(tester, find.text('确认退出'));
+    expect(find.text('开始使用'), findsOneWidget);
+    expect(_mainTab('settings'), findsNothing);
+    expect(store.isConfigured, isFalse);
+    expect(store.account, isEmpty);
+    expect(store.password, isEmpty);
+    expect(store.roomNo, isEmpty);
+    expect(await store.readScheduleCookies(), isNull);
+    expect(store.schedule, isNull);
+  });
 
   testWidgets(
     'search opens the matching course and clears results on account switch',
@@ -340,17 +342,16 @@ void main() {
     expect(find.text('校园地图'), findsOneWidget);
   });
 
-  testWidgets('campus map fits, zooms, pans and resets from the overview', (
+  testWidgets('campus map fits, zooms, pans and resets from search', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await _pumpApp(tester, configured: true);
-    await _tap(tester, _mainTab('campus'));
+    await _tap(tester, find.byTooltip('全局搜索'));
+    await tester.enterText(find.byType(TextField), '地图');
+    await tester.pumpAndSettle();
     final entry = find.text('校园地图');
-    final y = tester.getCenter(entry).dy;
-    expect(y, greaterThan(tester.getCenter(find.text('空教室查询')).dy));
-    expect(y, lessThan(tester.getCenter(find.text('快递取件')).dy));
 
     const asset = AssetImage('assets/campus_map.webp');
     await tester.runAsync(() => precacheImage(asset, tester.element(entry)));
@@ -387,8 +388,11 @@ void main() {
     expect(tester.getSize(image).width, greaterThan(initial.width));
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    _expectMainSelected(tester, 'campus');
-    expect(find.text('空教室查询'), findsOneWidget);
+    expect(find.text('地图'), findsOneWidget);
+    expect(find.text('校园地图'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    _expectMainSelected(tester, 'today');
   });
 
   testWidgets('schedule tools offer academic queries before and after sync', (
@@ -419,7 +423,7 @@ void main() {
       }
     }
 
-    await expectTools(['添加课程或活动', '考试安排', '学期课表查询']);
+    await expectTools(['添加课程或活动', '考试时间安排', '成绩查询', '学期课表查询']);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     final now = DateTime.now();
@@ -443,7 +447,8 @@ void main() {
     await _tap(tester, _mainTab('week'));
     await expectTools([
       '添加课程或活动',
-      '考试安排',
+      '考试时间安排',
+      '成绩查询',
       '学期课表查询',
       '恢复隐藏',
       '导出第 1 周图片',
@@ -505,10 +510,8 @@ void main() {
       for (final (entry, page) in [
         (find.text('作业与待办'), TasksPage),
         (find.text('课程统计'), StatisticsPage),
-        (find.text('考试安排'), AcademicPage),
-        (find.text('校历与倒计时'), CalendarPage),
-        (find.text('空教室查询'), ClassroomsPage),
-        (find.text('好友课表'), FriendsPage),
+        (find.text('AI课堂作业'), AiHomeworkPage),
+        (find.text('考试安排'), ExamSchedulePage),
         (find.text('学期课表查询'), AcademicPage),
         (find.text('课表变动'), ChangesPage),
         (find.text('学期回顾'), SemesterReportPage),
@@ -526,7 +529,7 @@ void main() {
       await _tap(tester, find.text('恢复默认'));
       await _tap(tester, find.text('保存'));
       expect(find.byType(TasksCard), findsOneWidget);
-      expect(find.byType(CalendarCard), findsOneWidget);
+      expect(find.byType(CalendarCard), findsNothing);
       expect(find.text('尚未同步课表'), findsOneWidget);
       expect(find.byKey(const ValueKey('home-pickup')), findsNothing);
     },
@@ -566,7 +569,7 @@ void main() {
     },
   );
 
-  testWidgets('bottom indicator and page animate once for each destination', (
+  testWidgets('bottom indicator and page spring animate once per destination', (
     tester,
   ) async {
     await _pumpApp(tester, configured: true);
@@ -574,52 +577,45 @@ void main() {
     final indicatorElement = tester.element(_mainIndicator);
 
     Future<void> animateTo(String name, Type type) async {
-      final page = find.byType(type);
       final destinationX = tester.getCenter(_mainTab(name)).dx;
       final startX = _indicatorX(tester);
       await tester.tap(_mainTab(name));
       await tester.pump();
       _expectMainSelected(tester, name);
       expect(_indicatorX(tester), closeTo(startX, 0.5));
-      final startPosition = tester.getTopLeft(page);
-      double pageWidth() =>
-          (tester.getTopRight(page) - tester.getTopLeft(page)).dx;
-      final startWidth = pageWidth();
-      expect(_pageOpacity(tester, page), 1.0);
+      final page = find.byType(type);
+      final layoutWidth = tester.getSize(page).width;
+      final startRect = tester.getRect(page);
+      expect(startRect.width, lessThan(layoutWidth));
 
       await tester.pump(const Duration(milliseconds: 80));
       final progress = (_indicatorX(tester) - startX) / (destinationX - startX);
       expect(progress, inExclusiveRange(0.0, 1.0));
-      final middlePosition = tester.getTopLeft(page);
-      final middleWidth = pageWidth();
-      expect(_pageOpacity(tester, page), 1.0);
+      final middleRect = tester.getRect(page);
+      expect(middleRect.width, inExclusiveRange(startRect.width, layoutWidth));
 
       await tester.pumpAndSettle();
-      expect(middleWidth, inExclusiveRange(startWidth, pageWidth()));
-      expect(pageWidth(), closeTo(tester.getSize(page).width, 0.1));
+      expect(tester.getRect(page).width, closeTo(layoutWidth, 0.1));
       _expectIndicatorAt(tester, name);
       expect(tester.element(_mainIndicator), same(indicatorElement));
-      final endPosition = tester.getTopLeft(page);
-      final startDistance = (startPosition - endPosition).distance;
-      expect(startDistance, greaterThan(0.5));
-      expect((middlePosition - endPosition).distance, lessThan(startDistance));
-      expect(_pageOpacity(tester, page), 1.0);
+      final endRect = tester.getRect(page);
+      expect(
+        (middleRect.topLeft - endRect.topLeft).distance,
+        lessThan((startRect.topLeft - endRect.topLeft).distance),
+      );
 
       await tester.tap(_mainTab(name));
       await tester.pump();
-      expect(tester.getTopLeft(page), endPosition);
-      expect(_pageOpacity(tester, page), 1.0);
+      expect(tester.getRect(page), endRect);
     }
 
-    await animateTo('campus', CampusScreen);
-    final campus = find.byType(CampusScreen);
-    final campusState = tester.state(campus);
-    await animateTo('settings', SettingsScreen);
-    await animateTo('study', StudyScreen);
     await animateTo('week', ScheduleScreen);
+    await animateTo('study', StudyScreen);
+    await animateTo('settings', SettingsScreen);
+    final settingsState = tester.state(find.byType(SettingsScreen));
     await animateTo('today', ScheduleScreen);
-    await _tap(tester, _mainTab('campus'));
-    expect(tester.state(campus), same(campusState));
+    await animateTo('settings', SettingsScreen);
+    expect(tester.state(find.byType(SettingsScreen)), same(settingsState));
   });
 
   testWidgets(
@@ -629,11 +625,11 @@ void main() {
       final drag = await tester.startGesture(
         tester.getCenter(_mainTab('today')),
       );
-      await drag.moveTo(tester.getCenter(_mainTab('campus')));
+      await drag.moveTo(tester.getCenter(_mainTab('study')));
       await tester.pump();
-      _expectIndicatorAt(tester, 'campus');
+      _expectIndicatorAt(tester, 'study');
       _expectMainSelected(tester, 'today');
-      expect(find.byType(CampusScreen, skipOffstage: false), findsNothing);
+      expect(find.byType(StudyScreen, skipOffstage: false), findsNothing);
       await drag.cancel();
       await tester.pumpAndSettle();
       _expectIndicatorAt(tester, 'today');
@@ -649,35 +645,32 @@ void main() {
     },
   );
 
-  testWidgets('dragging across electricity does not issue a room request', (
-    tester,
-  ) async {
+  testWidgets('dragging previews do not issue a room request', (tester) async {
     var requests = 0;
     await _pumpApp(
       tester,
       configured: true,
       onElectricityRequest: () => requests++,
     );
-    await _tap(tester, _mainTab('campus'));
     final before = requests;
-    final drag = await tester.startGesture(
-      tester.getCenter(_campusTab('overview')),
-    );
-    await drag.moveTo(tester.getCenter(_campusTab('electricity')));
+    final drag = await tester.startGesture(tester.getCenter(_mainTab('today')));
+    await drag.moveTo(tester.getCenter(_mainTab('settings')));
     await tester.pumpAndSettle();
-    expect(
-      tester.widget<CampusScreen>(find.byType(CampusScreen)).tab,
-      CampusTab.overview,
-    );
-    await drag.moveTo(tester.getCenter(_campusTab('pickup')));
+    _expectIndicatorAt(tester, 'settings');
+    _expectMainSelected(tester, 'today');
+    expect(requests, before);
+    expect(find.byType(SettingsScreen, skipOffstage: false), findsNothing);
+    await drag.moveTo(tester.getCenter(_mainTab('study')));
     await drag.up();
     await tester.pumpAndSettle();
-    expect(
-      tester.widget<CampusScreen>(find.byType(CampusScreen)).tab,
-      CampusTab.pickup,
-    );
+    _expectMainSelected(tester, 'study');
     expect(requests, before);
-    await _tap(tester, _campusTab('electricity'));
+
+    await _tap(tester, _mainTab('today'));
+    await _tap(tester, find.byTooltip('全局搜索'));
+    await tester.enterText(find.byType(TextField), '电费');
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('宿舍电费'));
     expect(requests, greaterThan(before));
   });
 
@@ -685,7 +678,7 @@ void main() {
     tester,
   ) async {
     await _pumpApp(tester, configured: true);
-    await tester.tap(_mainTab('campus'));
+    await tester.tap(_mainTab('week'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
 
@@ -698,7 +691,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 60));
     }
 
-    await tester.pump(const Duration(milliseconds: 240));
+    await tester.pumpAndSettle();
     _expectIndicatorAt(tester, 'week');
     _expectMainSelected(tester, 'week');
     expect(
@@ -706,7 +699,6 @@ void main() {
       isFalse,
     );
     expect(find.byType(StudyScreen), findsNothing);
-    expect(find.byType(CampusScreen), findsNothing);
     expect(find.byType(SettingsScreen), findsNothing);
   });
 
@@ -725,21 +717,20 @@ void main() {
     );
 
     for (final (name, type) in [
-      ('campus', CampusScreen),
+      ('week', ScheduleScreen),
       ('study', StudyScreen),
+      ('settings', SettingsScreen),
     ]) {
-      final page = find.byType(type);
       await tester.tap(_mainTab(name));
       await tester.pump();
       _expectIndicatorAt(tester, name);
       _expectMainSelected(tester, name);
+      final page = find.byType(type);
       final firstFrame = tester.getTopLeft(page);
-      expect(_pageOpacity(tester, page), 1.0);
 
       await tester.pump(const Duration(milliseconds: 280));
       _expectIndicatorAt(tester, name);
       expect(tester.getTopLeft(page), firstFrame);
-      expect(_pageOpacity(tester, page), 1.0);
     }
   });
 
@@ -833,8 +824,11 @@ void main() {
       );
 
       await _pumpApp(tester, configured: true);
-      await _tap(tester, _mainTab('campus'));
-      await _tap(tester, _campusTab('identity'));
+      await _tap(tester, find.byTooltip('全局搜索'));
+      await tester.enterText(find.byType(TextField), '身份码');
+      await tester.pumpAndSettle();
+      await _tap(tester, find.text('快递身份码'));
+      expect(find.byType(IdentityPage), findsOneWidget);
 
       final targets = result == true ? ['pinduoduo', 'taobao'] : ['pinduoduo'];
       for (final target in targets) {

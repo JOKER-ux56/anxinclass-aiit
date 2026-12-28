@@ -7,6 +7,8 @@ import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_ui.dart';
 import '../academic/academic_page.dart';
 import '../academic/exam_schedule_page.dart';
+import '../aiclass/data/ai_class_store.dart';
+import '../aiclass/ui/ai_homework_page.dart';
 import '../report/semester_report.dart';
 import '../schedule/insights.dart';
 import '../schedule/schedule_preferences.dart';
@@ -50,6 +52,7 @@ class _StudyScreenState extends State<StudyScreen> {
     final settings = context.watch<SettingsStore>();
     final colors = Theme.of(context).colorScheme;
     final tasks = TaskStore.of(settings);
+    final aiClass = context.read<AiClassStore>();
     final now = widget.now();
     final stats = settings.schedule == null
         ? null
@@ -89,6 +92,32 @@ class _StudyScreenState extends State<StudyScreen> {
         page: const StatisticsPage(),
       ),
     ];
+    final aiSummary = ListenableBuilder(
+      listenable: aiClass,
+      builder: (context, _) {
+        final loaded = aiClass.isLoaded;
+        final homework = aiClass.homeworkCount;
+        final unread = aiClass.unreadCount;
+        return _Summary(
+          title: 'AI课堂作业',
+          icon: Icons.assignment_outlined,
+          color: colors.tertiary,
+          value: !loaded
+              ? '读取中…'
+              : aiClass.isSyncing && aiClass.messages.isEmpty
+              ? '同步中…'
+              : homework == 0
+              ? '暂无作业'
+              : '$homework 项作业',
+          detail: loaded && unread > 0
+              ? '$unread 条未读'
+              : homework > 0
+              ? '查看通知与截止提醒'
+              : '同步 AI 课堂通知',
+          page: AiHomeworkPage(now: widget.now),
+        );
+      },
+    );
     return SafeArea(
       child: LayoutBuilder(
         builder: (context, bounds) {
@@ -111,7 +140,23 @@ class _StudyScreenState extends State<StudyScreen> {
                 Column(
                   spacing: 10,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: summaries,
+                  children: [...summaries, aiSummary],
+                )
+              else if (available < 560)
+                Column(
+                  children: [
+                    IntrinsicHeight(
+                      child: Row(
+                        spacing: 12,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final card in summaries) Expanded(child: card),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    aiSummary,
+                  ],
                 )
               else
                 IntrinsicHeight(
@@ -119,7 +164,8 @@ class _StudyScreenState extends State<StudyScreen> {
                     spacing: 12,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      for (final card in summaries) Expanded(child: card),
+                      for (final card in [...summaries, aiSummary])
+                        Expanded(child: card),
                     ],
                   ),
                 ),

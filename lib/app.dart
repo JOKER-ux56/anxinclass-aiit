@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import 'core/usage_tracker.dart';
 import 'core/ui/app_ui.dart' show AppHaptics;
+import 'core/models/academic_term.dart';
 import 'features/schedule/cat_profile.dart';
 import 'features/update/update_preferences.dart';
 import 'core/schedule/sync_window.dart';
@@ -19,6 +20,10 @@ import 'data/academic_service.dart';
 import 'data/exam_schedule_service.dart';
 import 'data/exam_refresh.dart';
 import 'data/schedule_service.dart';
+import 'features/aiclass/data/ai_class_store.dart';
+import 'features/aiclass/data/ai_reminder_scheduler.dart';
+import 'features/aiclass/domain/ai_notice.dart';
+import 'features/tasks/task_store.dart';
 import 'features/tasks/tasks.dart';
 import 'features/schedule/insights.dart';
 import 'theme/app_background.dart';
@@ -43,6 +48,7 @@ class NewClassApp extends StatefulWidget {
     this.enablePlatformServices = true,
     this.now = DateTime.now,
     this.usage,
+    this.aiClass,
   });
 
   final SettingsStore store;
@@ -52,6 +58,7 @@ class NewClassApp extends StatefulWidget {
   final bool enablePlatformServices;
   final UsageTracker? usage;
   final DateTime Function() now;
+  final AiClassStore? aiClass;
 
   @override
   State<NewClassApp> createState() => _NewClassAppState();
@@ -67,6 +74,8 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   StreamSubscription<Uri?>? _widgetClickSubscription;
 
   final _taskShares = TaskShareReceiver();
+  late final AiClassStore _aiClass;
+  late final bool _ownsAiClass;
   late final _academic = AcademicService(
     store: widget.store,
     clock: widget.now,
@@ -76,8 +85,10 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     clock: widget.now,
   );
   Timer? _morningSync;
+  Timer? _aiPeriodic;
   int? _lastRevision;
-  bool _openedFromShortcut = false;
+  bool _aiHomeworkRequested = false;
+  bool _aiHomeworkSyncing = false;
 
   void _onIdentityChanged() {
     if (_lastRevision == widget.store.revision) return;
@@ -92,12 +103,68 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     _onIdentityChanged();
   }
 
+  void _onAiClassChanged() {
+    if (!mounted || !_aiClass.isLoaded) return;
+    _aiHomeworkRequested = true;
+    if (_aiHomeworkSyncing) return;
+    unawaited(_drainAiHomework());
+  }
+
+  Future<void> _drainAiHomework() async {
+    _aiHomeworkSyncing = true;
+    try {
+      while (mounted && _aiHomeworkRequested) {
+        _aiHomeworkRequested = false;
+        if (!_aiClass.isLoaded) continue;
+        final messages = List<AiNotice>.of(_aiClass.messages);
+        if (messages.isEmpty) continue;
+        final tasks = TaskStore.of(widget.store);
+        final owner = tasks.session;
+        if (owner.key.isEmpty) continue;
+        try {
+          await tasks.importAiHomework(messages, owner: owner);
+        } catch (_) {
+          // A changed account discards this snapshot; a later store update
+          // retries against the current account. Never duplicate a reward.
+        }
+      }
+    } finally {
+      _aiHomeworkSyncing = false;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _ownsAiClass = widget.aiClass == null;
+    _aiClass =
+        widget.aiClass ??
+        AiClassStore(
+          settings: widget.store,
+          scheduler: widget.enablePlatformServices
+              ? LocalAiReminderScheduler()
+              : const NoopAiReminderScheduler(),
+          now: widget.now,
+        );
+    _aiClass.addListener(_onAiClassChanged);
+    if (_aiClass.isLoaded && _aiClass.messages.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onAiClassChanged();
+      });
+    }
     if (widget.enablePlatformServices) {
       widget.store.addListener(_onIdentityChanged);
+      unawaited(_aiClass.initialize());
+      if (_mobile) {
+        _aiPeriodic = Timer.periodic(AiClassStore.autoSyncInterval, (_) {
+          if (mounted &&
+              WidgetsBinding.instance.lifecycleState ==
+                  AppLifecycleState.resumed) {
+            unawaited(_aiClass.refreshIfStale());
+          }
+        });
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (_mobile) {
@@ -184,6 +251,13 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
                 reload: reload,
               );
             }
+            if (mounted && widget.store.isConfigured) {
+              await _examSchedules.refreshIfStale(
+                term:
+                    widget.store.schedule?.semester ??
+                    AcademicTerm.current(widget.now()),
+              );
+            }
           }),
     );
   }
@@ -193,13 +267,13 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _refreshPlanner();
       _refreshScheduleSilently();
+      unawaited(_aiClass.refreshIfStale());
       _checkForUpdates();
     }
   }
 
   void _applyWidgetUri(Uri? uri) {
     if (uri?.scheme != 'newclass') return;
-    _openedFromShortcut = true;
     final previous = _destination.value;
     _destination.value = switch (uri!.host) {
       'schedule' || 'cat' => (main: _MainTab.today),
@@ -233,9 +307,12 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _morningSync?.cancel();
+    _aiPeriodic?.cancel();
     widget.store.removeListener(_onIdentityChanged);
+    _aiClass.removeListener(_onAiClassChanged);
     _taskShares.dispose();
     _widgetClickSubscription?.cancel();
+    if (_ownsAiClass) _aiClass.dispose();
     if (_ios && widget.enablePlatformServices) {
       _launch.setMethodCallHandler(null);
     }
@@ -250,6 +327,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider<SettingsStore>.value(value: widget.store),
+        ChangeNotifierProvider<AiClassStore>.value(value: _aiClass),
         Provider<ElectricityService>.value(value: widget.electricityService),
         ChangeNotifierProvider<AcademicService>.value(value: _academic),
         ChangeNotifierProvider<ExamScheduleService>.value(
