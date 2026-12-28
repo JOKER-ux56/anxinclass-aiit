@@ -21,8 +21,10 @@ permissions:
 
 jobs:
   build:
-    # Shared Flutter sources can change for an iOS-only release.
-    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[ios-only]')
+    # Upstream's automatic rolling-release build belongs to adnogpu/newclass.
+    # This fork publishes immutable vX.Y.Z releases through Android Release;
+    # never let this workflow overwrite its historical `latest` download alias.
+    if: github.repository == 'adnogpu/newclass' && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[ios-only]'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -178,7 +180,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I -X utf8 tool/site_sync.py --archive-only latest
 
-      - name: Publish rolling release
+      - name: Publish rolling release (upstream only)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

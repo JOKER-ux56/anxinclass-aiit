@@ -3,7 +3,7 @@
 Android 正式版由两部分组成：
 
 1. 始终使用同一把 release 密钥签名；
-2. GitHub Actions 将签名 APK 与更新元数据发布到本仓库的 `latest` 滚动 Release。
+2. GitHub Actions 为每次发布创建独立的版本标签（如 `v2.10.1`）和 Release，把签名 APK、校验值与更新元数据归档在该版本的发布页；已发布的版本不会被覆盖。
 
 应用内更新只访问构建时写入的 `owner/repo`。工作流会自动使用 `github.repository`，不需要把仓库名写死在源码里。
 
@@ -71,18 +71,29 @@ dart run tool/anxin_release.dart --apk build/app/outputs/flutter-apk/app-release
 1. 修改 `pubspec.yaml` 的 `version: X.Y.Z+N`，同步更新 `CHANGELOG.md` 中同版本段落。`N` 是 Android `versionCode`，每个新发布必须严格递增。
 2. 提交并推送到默认分支。
 3. 打开仓库 `Actions → Android Release → Run workflow`。
-4. 先选 `build-only` 验证签名与产物；确认后选 `publish`，工作流会构建、验签、生成元数据并更新 `latest` 滚动 Release。
+4. 先选 `build-only` 验证签名与产物；确认后选 `publish`，工作流会构建、验签、生成元数据并创建 `vX.Y.Z` 版本化 Release，同时将它设为 GitHub 的最新发行版。
 
-工作流为 `.github/workflows/android-release.yml`。发布资产固定为 `newclass.apk`、`version.json`、`SHA256SUMS.txt`；不要重命名它们。应用读取：
+工作流为 `.github/workflows/android-release.yml`。发布资产固定为 `newclass.apk`、`version.json`、`SHA256SUMS.txt`；不要重命名它们。版本标签和 Release 必须唯一：如果 `vX.Y.Z` 已存在，`publish` 会拒绝继续，必须先提高 `pubspec.yaml` 的版本并补充对应更新记录，不能覆盖、删除或重传旧版本资产。
+
+各版本的固定下载渠道：
 
 ```text
-https://github.com/JOKER-ux56/anxinclass-aiit/releases/download/latest/version.json
-https://github.com/JOKER-ux56/anxinclass-aiit/releases/download/latest/newclass.apk
+https://github.com/JOKER-ux56/anxinclass-aiit/releases/tag/vX.Y.Z
+https://github.com/JOKER-ux56/anxinclass-aiit/releases/download/vX.Y.Z/newclass.apk
 ```
+
+应用内更新读取 GitHub 的“最新发行版”资产固定入口：
+
+```text
+https://github.com/JOKER-ux56/anxinclass-aiit/releases/latest/download/version.json
+https://github.com/JOKER-ux56/anxinclass-aiit/releases/latest/download/newclass.apk
+```
+
+这里的 `latest` 是 GitHub 自动定位最新正式版 Release 的保留路径，不是会被反复覆盖的版本标签。旧版 `latest` 标签（`releases/download/latest/...`）保留为 1.10.4 的历史下载渠道，不再写入；新版一律发布到 `vX.Y.Z`。
 
 ## 升级规则
 
 - 只有 `versionCode` 更高、版本名/大小/摘要匹配且签名与原安装一致的 APK 才能覆盖安装。
 - 当前调试签名包与正式签名包证书不同。第一次切到正式版必须先卸载旧调试版，再安装正式签名版。
 - 正式版 1.10.4 的 `versionCode` 为 44，2.10.1 为 21001。以后发布必须使用同一正式发布密钥，并继续提高版本号。
-- `latest` 是滚动发行标签，仓库最新的 `version.json` 与 `newclass.apk` 必须来自同一次工作流，不能单独替换其中一个。
+- 每个 `vX.Y.Z` Release 内的 `version.json` 与 `newclass.apk` 必须来自同一次工作流，并保持原样归档。后续发布只创建新的 `vX.Y.(Z+1)` 等版本，旧版本的标签、Release 页面与下载链接持续可用。

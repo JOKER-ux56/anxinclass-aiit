@@ -1,11 +1,12 @@
 name: Android Release
 
-# Manual releases only. Use build-only to validate signing before publishing.
+# Manual releases only. Every published version gets its own immutable tag and
+# release; never overwrite an older version's APK or metadata.
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "build-only: keep artifacts in Actions; publish: also update the rolling latest release"
+        description: "build-only: keep artifacts in Actions; publish: also create this version's own GitHub Release"
         required: true
         default: build-only
         type: choice
@@ -27,6 +28,32 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Resolve versioned release channel
+        id: channel
+        run: |
+          set -euo pipefail
+          version="$(awk '/^version:/{split($2, a, "+"); print a[1]; exit}' pubspec.yaml)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "Release channel: v$version"
+
+      - name: Ensure this version has not been published
+        if: inputs.publish == 'publish' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.channel.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists. Bump the version instead of overwriting its assets."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::Tag $TAG already exists. Choose a new version for a new release channel."
+            exit 1
+          fi
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -117,23 +144,26 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish rolling latest release
+      - name: Publish this version's own release
         if: inputs.publish == 'publish' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.channel.outputs.tag }}
+          VERSION: ${{ steps.channel.outputs.version }}
         run: |
           set -euo pipefail
-          NOTES=$(cat build/release/release-notes.txt)
           assets=(
             build/release/newclass.apk
             build/release/version.json
             build/release/SHA256SUMS.txt
           )
-          if gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload latest "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit latest --repo "$GITHUB_REPOSITORY" \
-              --title "安小信课表 latest" --notes "$NOTES" --latest
-          else
-            gh release create latest "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
-              --title "安小信课表 latest" --notes "$NOTES" --latest
+          # Re-check immediately before creating; assets are uploaded only once.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists. Refusing to replace its assets."
+            exit 1
           fi
+          gh release create "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "安小信课表 $VERSION" \
+            --notes-file build/release/release-notes.txt \
+            --latest

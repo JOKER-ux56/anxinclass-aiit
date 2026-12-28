@@ -22,10 +22,10 @@ internal data class UpdatePackage(
     companion object {
         const val SOURCE_HOST = "github.com"
         private val DOWNLOAD_PATH = Regex(
-            "^/([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9][A-Za-z0-9._-]{0,99})/releases/download/latest/newclass\\.apk$",
+            "^/([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9][A-Za-z0-9._-]{0,99})/releases/latest/download/newclass\\.apk$",
         )
 
-        /** Only the rolling release of a well-formed GitHub repository may be requested. */
+        /** Resolve the latest published release; version tags and their older assets stay intact. */
         fun isAllowedDownloadUrl(value: String): Boolean {
             if (value.any { it.code <= 32 || it.code >= 127 }) return false
             val uri = try { URI(value) } catch (_: Exception) { return false }

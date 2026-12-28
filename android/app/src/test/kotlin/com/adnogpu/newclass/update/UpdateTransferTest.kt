@@ -19,7 +19,7 @@ class UpdateTransferTest {
     @get:Rule val folder = TemporaryFolder()
     private val bytes = byteArrayOf(80, 75, 3, 4, 5, 6, 7, 8, 9, 10)
     private val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-    private val sourceUrl = "https://github.com/example/newclass/releases/download/latest/newclass.apk"
+    private val sourceUrl = "https://github.com/example/newclass/releases/latest/download/newclass.apk"
     private val spec = UpdatePackage(30, "1.5.0", bytes.size.toLong(), sha, sourceUrl)
     private val part get() = File(folder.root, "${spec.key}.part")
     private val tag get() = File(folder.root, "${spec.key}.etag")
@@ -141,14 +141,15 @@ class UpdateTransferTest {
         assertFalse(spec.key == spec.copy(size = 20).key)
         assertFalse(spec.key == spec.copy(sha = "b".repeat(64)).key)
         for (url in listOf(
-            "v4.gh-proxy.org", "https://newclass.afsmc.cn/newclass.apk", "http://github.com/example/newclass/releases/download/latest/newclass.apk",
-            "https://github.com/example/newclass/releases/download/latest/other.apk", "https://github.com/example/newclass/releases/download/latest/newclass.apk?mirror=1",
-            "https://github.com/example/foo..bar/releases/download/latest/newclass.apk", "https://user@github.com/example/newclass/releases/download/latest/newclass.apk",
-            "https://github.com.evil.test/example/newclass/releases/download/latest/newclass.apk", "https://github.com:444/example/newclass/releases/download/latest/newclass.apk",
+            "v4.gh-proxy.org", "https://newclass.afsmc.cn/newclass.apk", "http://github.com/example/newclass/releases/latest/download/newclass.apk",
+            "https://github.com/example/newclass/releases/latest/download/other.apk", "https://github.com/example/newclass/releases/latest/download/newclass.apk?mirror=1",
+            "https://github.com/example/foo..bar/releases/latest/download/newclass.apk", "https://user@github.com/example/newclass/releases/latest/download/newclass.apk",
+            "https://github.com.evil.test/example/newclass/releases/latest/download/newclass.apk", "https://github.com:444/example/newclass/releases/latest/download/newclass.apk",
+            "https://github.com/example/newclass/releases/download/latest/newclass.apk",
         )) {
             assertThrows(IllegalArgumentException::class.java) { spec.copy(url = url) }
         }
-        val release = "/example/newclass/releases/download/latest/newclass.apk"
+        val release = "/example/newclass/releases/latest/download/newclass.apk"
         assertTrue(UpdatePackage.isAllowedDownloadUrl("https://github.com$release"))
         assertTrue(UpdatePackage.isAllowedDownloadUrl("https://github.com:443$release"))
     }
@@ -187,7 +188,7 @@ class UpdateTransferTest {
     @Test fun redirectsOutsideGitHubHttpsAreRejectedWithoutTouchingPrefix() {
         part.writeBytes(bytes.copyOf(5))
         for (location in listOf(
-            "http://github.com/example/newclass/releases/download/latest/newclass.apk",
+            "http://github.com/example/newclass/releases/latest/download/newclass.apk",
             "https://github.com.evil.test/newclass.apk", "https://evilgithubusercontent.com/newclass.apk",
             "https://github.com@evil.test/newclass.apk", "https://github.com:444/newclass.apk",
         )) {

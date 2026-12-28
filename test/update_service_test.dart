@@ -339,7 +339,7 @@ void main() {
             starts++;
             expect(
               call.arguments['url'],
-              'https://github.com/example/anxinclass/releases/download/latest/newclass.apk',
+              'https://github.com/example/anxinclass/releases/latest/download/newclass.apk',
             );
             expect(call.arguments.containsKey('route'), isFalse);
             expect(call.arguments['sha256'], 'a' * 64);
@@ -478,7 +478,7 @@ void main() {
         if (call.method == 'startUpdate') {
           expect(
             call.arguments['url'],
-            'https://github.com/example/anxinclass/releases/download/latest/newclass.apk',
+            'https://github.com/example/anxinclass/releases/latest/download/newclass.apk',
           );
           return null;
         }
@@ -598,15 +598,15 @@ void main() {
       }
     });
 
-    test('builds rolling-release URLs on github.com only', () {
+    test('builds latest-release permalinks on github.com only', () {
       const source = UpdateSource('example/anxinclass');
       expect(
         source.metadataUri.toString(),
-        'https://github.com/example/anxinclass/releases/download/latest/version.json',
+        'https://github.com/example/anxinclass/releases/latest/download/version.json',
       );
       expect(
         source.apkUri('newclass.apk').toString(),
-        'https://github.com/example/anxinclass/releases/download/latest/newclass.apk',
+        'https://github.com/example/anxinclass/releases/latest/download/newclass.apk',
       );
       expect(() => source.apkUri('../other.apk'), throwsArgumentError);
     });
@@ -646,7 +646,7 @@ void main() {
             expect(request.url.host, 'github.com');
             expect(
               request.url.path,
-              '/example/anxinclass/releases/download/latest/version.json',
+              '/example/anxinclass/releases/latest/download/version.json',
             );
             expect(request.url.queryParameters, contains('_t'));
             return http.Response(
@@ -750,7 +750,7 @@ void main() {
             302,
             headers: {
               'location':
-                  'https://github.com/example/anxinclass/releases/download/latest/version.json?hop=$redirectCalls',
+                  'https://github.com/example/anxinclass/releases/latest/download/version.json?hop=$redirectCalls',
             },
           );
         }),
@@ -886,11 +886,11 @@ void main() {
         expect(requestedMetadata?.host, 'github.com');
         expect(
           requestedMetadata?.path,
-          '/example/anxinclass/releases/download/latest/version.json',
+          '/example/anxinclass/releases/latest/download/version.json',
         );
         expect(
           startCall?.arguments['url'],
-          'https://github.com/example/anxinclass/releases/download/latest/newclass.apk',
+          'https://github.com/example/anxinclass/releases/latest/download/newclass.apk',
         );
         expect(startCall?.arguments['sha256'], 'a' * 64);
         expect(startCall?.arguments['size'], 84 << 20);

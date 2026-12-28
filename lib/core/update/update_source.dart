@@ -33,18 +33,17 @@ class UpdateSource {
     return isValidRepository(trimmed) ? UpdateSource(trimmed) : null;
   }
 
-  Uri get metadataUri => Uri.https(
-    'github.com',
-    '/$repository/releases/download/latest/version.json',
-  );
+  /// GitHub's latest-release permalink. Each publish creates its own version
+  /// tag, so resolving this path never replaces an older release's assets.
+  Uri _latestAsset(String name) =>
+      Uri.https('github.com', '/$repository/releases/latest/download/$name');
+
+  Uri get metadataUri => _latestAsset('version.json');
 
   Uri apkUri(String apk) {
     if (apk != 'newclass.apk') {
       throw ArgumentError.value(apk, 'apk', 'Unsupported release asset');
     }
-    return Uri.https(
-      'github.com',
-      '/$repository/releases/download/latest/$apk',
-    );
+    return _latestAsset(apk);
   }
 }
