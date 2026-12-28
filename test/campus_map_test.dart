@@ -133,69 +133,46 @@ void main() {
     expect(find.text('还没有收藏的地点'), findsOneWidget);
   });
 
-  testWidgets('课程详情直接定位楼名，模糊教室显示候选，未知地点可以重搜', (tester) async {
+  testWidgets('课程详情只展示文字信息，不再提供校园地图入口', (tester) async {
     final store = SettingsStore(
       await SharedPreferences.getInstance(),
       FakeCredentialStore(),
     );
     await store.load();
-    for (final room in ['敏行楼B101', '1316', '未知楼109', '', '停课']) {
-      await tester.pumpWidget(
-        ChangeNotifierProvider.value(
-          value: store,
-          child: MaterialApp(
-            home: Builder(
-              builder: (context) => Scaffold(
-                body: TextButton(
-                  onPressed: () => showCourseDetails(
-                    context,
-                    Course(
-                      name: '测试课程',
-                      day: 1,
-                      sections: [1],
-                      weeks: [1],
-                      room: room,
-                    ),
-                    1,
-                  ),
-                  child: const Text('查看课程'),
-                ),
+    final sample = Course(
+      name: '测试课程',
+      day: 1,
+      sections: [1],
+      weeks: [1],
+      room: '敏行楼B101',
+      teacher: '示例教师',
+      note: '示例备注',
+    );
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showCourseDetails(context, sample, 1),
+                child: const Text('查看课程'),
               ),
             ),
           ),
         ),
-      );
-      await tester.tap(find.text('查看课程'));
-      await tester.pumpAndSettle();
-      final link = find.byTooltip('在校园地图中查看');
-      if (room.isEmpty || room == '停课') {
-        expect(link, findsNothing);
-      } else {
-        await tester.tap(link);
-        await tester.pumpAndSettle();
-        if (room == '敏行楼B101') {
-          expect(find.text('敏行楼'), findsOneWidget);
-          expect(marker, findsOneWidget);
-        } else if (room == '1316') {
-          expect(marker, findsNothing);
-          expect(find.text('一教'), findsOneWidget);
-          expect(find.text('二教'), findsOneWidget);
-          await tester.tap(find.text('二教'));
-          await tester.pumpAndSettle();
-          expect(marker, findsOneWidget);
-        } else {
-          expect(marker, findsNothing);
-          expect(find.textContaining('未找到匹配地点'), findsOneWidget);
-          await tester.enterText(find.byType(TextField), '大活');
-          await tester.pumpAndSettle();
-          expect(find.text('大学生活动中心'), findsOneWidget);
-        }
-        await tester.binding.handlePopRoute();
-        await tester.pumpAndSettle();
-        expect(find.text('测试课程'), findsOneWidget);
-      }
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-    }
+      ),
+    );
+    await tester.tap(find.text('查看课程'));
+    await tester.pumpAndSettle();
+    expect(find.text('测试课程'), findsOneWidget);
+    expect(find.text('敏行楼B101'), findsOneWidget);
+    expect(find.text('示例教师'), findsOneWidget);
+    expect(find.text('示例备注'), findsOneWidget);
+    expect(find.byTooltip('在校园地图中查看'), findsNothing);
+    expect(find.byIcon(Icons.map_outlined), findsNothing);
+    expect(find.textContaining('校园地图'), findsNothing);
+    expect(find.byType(CampusMapPage), findsNothing);
+    expect(find.byType(InteractiveViewer), findsNothing);
   });
 }

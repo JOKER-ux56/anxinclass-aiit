@@ -232,18 +232,6 @@ class _CourseDetails extends StatelessWidget {
                           style: Theme.of(context).textTheme.titleSmall,
                         ),
                       ),
-                      if (label == '教室' &&
-                          value.trim().isNotEmpty &&
-                          value.trim() != '停课')
-                        IconButton(
-                          tooltip: '在校园地图中查看',
-                          icon: const Icon(Icons.map_outlined),
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => CampusMapPage(room: value),
-                            ),
-                          ),
-                        ),
                     ],
                   ),
                 ),

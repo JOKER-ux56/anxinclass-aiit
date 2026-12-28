@@ -21,7 +21,6 @@ import '../../data/schedule_service.dart';
 import '../../data/pickup_history.dart';
 import '../briefing/briefing.dart';
 import '../calendar/campus_calendar.dart';
-import '../campus/campus_map.dart';
 import '../search/global_search.dart';
 import '../tasks/tasks.dart';
 import '../weather/campus_weather.dart';
@@ -228,7 +227,7 @@ class _ScheduleScreenState extends State<ScheduleScreen>
       await _scheduleService.begin();
       begun = true;
       try {
-var data = await _scheduleService.trySilentSync();
+        var data = await _scheduleService.trySilentSync();
         data ??= await _scheduleService.loginAndSync();
         if (data == null) throw const LoginException('课表同步失败，请稍后再试');
       } on ScheduleReviewRequired catch (review) {
