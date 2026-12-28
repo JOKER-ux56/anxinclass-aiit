@@ -18,6 +18,9 @@ import '../../features/aiclass/data/ai_class_store.dart';
 import '../../features/aiclass/data/ai_reminder_scheduler.dart';
 import '../../features/tasks/task_store.dart';
 import '../../features/weather/weather_service.dart';
+import '../announcements/announcement_notifier.dart';
+import '../announcements/announcement_service.dart';
+import '../announcements/announcement_store.dart';
 import '../storage/settings_store.dart';
 import '../schedule/sync_window.dart';
 import '../widgets/widget_data.dart';
@@ -32,6 +35,7 @@ void backgroundCallbackDispatcher() {
     DartPluginRegistrant.ensureInitialized();
     try {
       if (task == _backgroundTaskName) {
+        await _deliverAnnouncement();
         await _refreshWidgets(
           electricityOnly: inputData?['electricityOnly'] == true,
         );
@@ -41,6 +45,26 @@ void backgroundCallbackDispatcher() {
     }
     return true;
   });
+}
+
+Future<void> _deliverAnnouncement() async {
+  final service = AnnouncementService();
+  try {
+    final versionCode = await service.currentVersionCode();
+    if (versionCode == null) return;
+    final result = await service.check(versionCode: versionCode);
+    final announcement = result.notice;
+    if (announcement == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (await announcementDelivered(prefs, announcement.id)) return;
+    if (await AnnouncementNotifier().show(announcement)) {
+      await markAnnouncementDelivered(prefs, announcement.id);
+    }
+  } catch (_) {
+    // Announcements must never interrupt the existing background refresh.
+  } finally {
+    service.close();
+  }
 }
 
 Future<void> _refreshWidgets({bool electricityOnly = false}) async {

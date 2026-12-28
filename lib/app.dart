@@ -10,6 +10,7 @@ import 'core/usage_tracker.dart';
 import 'core/ui/app_ui.dart' show AppHaptics;
 import 'core/models/academic_term.dart';
 import 'features/schedule/cat_profile.dart';
+import 'features/announcements/announcement_ui.dart';
 import 'features/update/update_preferences.dart';
 import 'core/schedule/sync_window.dart';
 import 'core/storage/settings_store.dart';
@@ -86,6 +87,7 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
   );
   Timer? _morningSync;
   Timer? _aiPeriodic;
+  bool _foregroundChecksRunning = false;
   int? _lastRevision;
   bool _aiHomeworkRequested = false;
   bool _aiHomeworkSyncing = false;
@@ -218,7 +220,24 @@ class _NewClassAppState extends State<NewClassApp> with WidgetsBindingObserver {
     if (!widget.enablePlatformServices || !_mobile) return;
     final context = _navigatorKey.currentContext;
     if (context == null || !context.mounted) return;
-    unawaited(checkAutomaticUpdate(context));
+    unawaited(_runForegroundChecks(context));
+  }
+
+  Future<void> _runForegroundChecks(BuildContext context) async {
+    if (_foregroundChecksRunning) return;
+    _foregroundChecksRunning = true;
+    try {
+      try {
+        await checkAutomaticUpdate(context);
+      } catch (_) {
+        // A failed update check must not block a remote announcement.
+      }
+      if (mounted && context.mounted) {
+        await checkAutomaticAnnouncement(context);
+      }
+    } finally {
+      _foregroundChecksRunning = false;
+    }
   }
 
   void _armMorningSync() {
