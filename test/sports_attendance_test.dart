@@ -60,6 +60,8 @@ class _FakeSportsScheduler implements SportsAttendanceReminderScheduler {
   bool granted = false;
   bool enabled = false;
   bool failReplace = false;
+  bool throwOnPermission = false;
+  bool throwOnRead = false;
   int permissionRequests = 0;
   int replaceCalls = 0;
   List<SportsAttendanceReminder> last = const [];
@@ -68,12 +70,16 @@ class _FakeSportsScheduler implements SportsAttendanceReminderScheduler {
   @override
   Future<bool> requestPermission() async {
     permissionRequests++;
+    if (throwOnPermission) throw StateError('permission api unavailable');
     if (granted) enabled = true;
     return granted;
   }
 
   @override
-  Future<bool> notificationsEnabled() async => enabled;
+  Future<bool> notificationsEnabled() async {
+    if (throwOnRead) throw StateError('notification plugin unavailable');
+    return enabled;
+  }
 
   @override
   Future<void> replaceSportsReminders(
@@ -131,14 +137,17 @@ void main() {
     scheduler = _FakeSportsScheduler();
   });
 
-  SportsAttendanceStore makeStore({_FakeSportsApi? source}) =>
-      SportsAttendanceStore(
-        settings: settings,
-        prefs: prefs,
-        api: source ?? api,
-        scheduler: scheduler,
-        now: () => current,
-      );
+  SportsAttendanceStore makeStore({
+    _FakeSportsApi? source,
+    List<Duration> reminderRetryDelays = const [],
+  }) => SportsAttendanceStore(
+    settings: settings,
+    prefs: prefs,
+    api: source ?? api,
+    scheduler: scheduler,
+    now: () => current,
+    reminderRetryDelays: reminderRetryDelays,
+  );
 
   Future<void> configureSportsCookies() => settings.saveScheduleCookies(
     jsonEncode({
@@ -488,6 +497,7 @@ void main() {
         api: restoredApi,
         scheduler: scheduler2,
         now: () => current,
+        reminderRetryDelays: const [],
       );
       await restored.initialize(autoSync: false);
       expect(restoredApi.fetchCount, 0);
@@ -551,6 +561,55 @@ void main() {
       expect(api.fetchCount, 1);
       expect(store.isSyncing, isFalse);
       expect(store.tasks.single.key, 'task-1');
+    });
+
+    test('系统设置授权后补排缓存，调度失败可重试且不重复联网', () async {
+      final due = current.add(const Duration(days: 2));
+      api.tasks = [_attendance('task-1', deadline: due)];
+      final store = makeStore();
+      addTearDown(store.dispose);
+      await store.initialize(autoSync: false);
+      await store.refresh();
+      expect(store.notificationsEnabled, isFalse);
+      expect(store.remindersAvailable, isTrue);
+
+      scheduler.throwOnRead = true;
+      await store.refreshIfStale();
+      expect(store.notificationsEnabled, isFalse);
+      expect(store.remindersAvailable, isFalse);
+      scheduler
+        ..throwOnRead = false
+        ..enabled = true
+        ..failReplace = true;
+      await Future.wait([store.refreshIfStale(), store.refreshIfStale()]);
+      expect(store.notificationsEnabled, isTrue);
+      expect(store.remindersAvailable, isFalse);
+      expect(scheduler.replaceCalls, 2);
+
+      scheduler.failReplace = false;
+      await store.refreshIfStale();
+      expect(store.remindersAvailable, isTrue);
+      expect(scheduler.last, hasLength(3));
+      await store.refreshIfStale();
+      expect(scheduler.replaceCalls, 3);
+      expect(scheduler.permissionRequests, 0);
+      expect(api.fetchCount, 1);
+    });
+
+    test('请求权限出错但系统已授权时仍安排考勤提醒', () async {
+      final due = current.add(const Duration(days: 2));
+      api.tasks = [_attendance('task-1', deadline: due)];
+      final store = makeStore();
+      addTearDown(store.dispose);
+      await store.initialize(autoSync: false);
+      await store.refresh();
+      scheduler
+        ..enabled = true
+        ..throwOnPermission = true;
+      expect(await store.enableNotifications(), isTrue);
+      expect(store.remindersAvailable, isTrue);
+      expect(scheduler.replaceCalls, 2);
+      expect(scheduler.last, hasLength(3));
     });
 
     test('显式请求通知权限后安排提醒；调度失败不影响任务数据', () async {
@@ -623,6 +682,167 @@ void main() {
         child: material,
       );
     }
+
+    testWidgets('考勤页已授权但调度失败时自动重试，不误报权限被拒绝', (tester) async {
+      api.tasks = [
+        _attendance('task-1', deadline: current.add(const Duration(days: 2))),
+      ];
+      final store = makeStore(
+        reminderRetryDelays: const [Duration(seconds: 1)],
+      );
+      addTearDown(store.dispose);
+      await store.initialize(autoSync: false);
+      await store.refresh();
+      scheduler
+        ..granted = true
+        ..failReplace = true;
+      await tester.pumpWidget(wrap(const SportsAttendancePage(), store: store));
+      await tester.tap(find.text('开启截止提醒'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('通知权限已开启，体育考勤截止提醒将自动重试'), findsOneWidget);
+      expect(find.text('正在恢复'), findsOneWidget);
+      expect(find.text('重试'), findsNothing);
+      expect(store.notificationsEnabled, isTrue);
+      expect(store.remindersAvailable, isFalse);
+      expect(store.remindersRecovering, isTrue);
+      expect(find.text('测试提醒'), findsOneWidget);
+      expect(find.text('截止提醒已开启'), findsNothing);
+      scheduler.failReplace = false;
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(store.remindersAvailable, isTrue);
+      expect(store.remindersRecovering, isFalse);
+      expect(store.reminders, hasLength(3));
+      await tester.pumpAndSettle();
+      expect(find.text('截止提醒已开启'), findsOneWidget);
+      expect(find.text('正在恢复'), findsNothing);
+      expect(find.text('测试提醒'), findsOneWidget);
+      expect(scheduler.last, hasLength(3));
+    });
+
+    testWidgets('未授权时不会自动申请通知权限，仍由用户开启提醒', (tester) async {
+      api.tasks = [
+        _attendance('task-1', deadline: current.add(const Duration(days: 2))),
+      ];
+      final store = makeStore(
+        reminderRetryDelays: const [Duration(seconds: 1)],
+      );
+      addTearDown(store.dispose);
+      await store.initialize(autoSync: false);
+      await tester.pumpWidget(wrap(const SportsAttendancePage(), store: store));
+      await tester.pumpAndSettle();
+      expect(store.notificationsEnabled, isFalse);
+      expect(store.remindersRecovering, isFalse);
+      expect(find.text('开启截止提醒'), findsOneWidget);
+      expect(find.text('正在恢复'), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      expect(scheduler.permissionRequests, 0);
+      expect(scheduler.replaceCalls, 0);
+      expect(store.notificationsEnabled, isFalse);
+    });
+
+    testWidgets('考勤提醒两次自动重试仍失败后静默停止，不再提示或保留恢复按钮', (tester) async {
+      api.tasks = [
+        _attendance('task-1', deadline: current.add(const Duration(days: 2))),
+      ];
+      final store = makeStore(
+        reminderRetryDelays: const [Duration(seconds: 1), Duration(seconds: 3)],
+      );
+      addTearDown(store.dispose);
+      await store.initialize(autoSync: false);
+      await store.refresh();
+      scheduler
+        ..granted = true
+        ..failReplace = true;
+      await tester.pumpWidget(wrap(const SportsAttendancePage(), store: store));
+      await tester.tap(find.text('开启截止提醒'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final calls = scheduler.replaceCalls;
+      expect(store.notificationsEnabled, isTrue);
+      expect(store.remindersAvailable, isFalse);
+      expect(store.remindersRecovering, isTrue);
+      expect(store.remindersSilent, isFalse);
+      expect(find.text('正在恢复'), findsOneWidget);
+      expect(find.text('重试'), findsNothing);
+      expect(find.text('测试提醒'), findsOneWidget);
+
+      // 第 1 秒第 1 次自动重试，仍失败，继续等第 3 秒。
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(scheduler.replaceCalls, calls + 1);
+      expect(store.remindersAvailable, isFalse);
+      expect(store.remindersRecovering, isTrue);
+      expect(find.text('正在恢复'), findsOneWidget);
+
+      // 第 4 秒前不会提前发起第 2 次重试。
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(scheduler.replaceCalls, calls + 1);
+      expect(store.remindersRecovering, isTrue);
+
+      // 第 4 秒第 2 次自动重试仍失败：静默收尾，恢复为可主动开启的普通状态。
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(scheduler.replaceCalls, calls + 2);
+      expect(store.notificationsEnabled, isTrue);
+      expect(store.remindersAvailable, isFalse);
+      expect(store.remindersRecovering, isFalse);
+      expect(store.remindersSilent, isTrue);
+      expect(store.reminders, hasLength(3));
+      // 首次点击时那一条确认提示会正常消失，不会继续重复弹出。
+      await tester.pumpAndSettle(const Duration(seconds: 1));
+      expect(find.text('正在恢复'), findsNothing);
+      expect(find.text('开启截止提醒'), findsOneWidget);
+      expect(find.textContaining('自动恢复'), findsNothing);
+      expect(find.textContaining('自动重试'), findsNothing);
+      expect(find.textContaining('暂不可用'), findsNothing);
+      expect(find.textContaining('重试'), findsNothing);
+      expect(find.text('测试提醒'), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      // 此后没有继续重试或循环弹出提示的定时器。
+      await tester.pump(const Duration(minutes: 10));
+      await tester.pump();
+      expect(scheduler.replaceCalls, calls + 2);
+      expect(store.remindersSilent, isTrue);
+      expect(find.byType(SnackBar), findsNothing);
+
+      // 首页考勤入口同样回到普通未开启文案，不再显示恢复或错误样式。
+      await TaskStore.of(settings).importSportsAttendance(store.tasks);
+      await tester.pumpWidget(
+        wrap(
+          Scaffold(body: TasksCard(now: current)),
+          store: store,
+          settingsStore: settings,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('开启提醒'), findsOneWidget);
+      expect(find.text('消息提示：晨练一将于 12月22日 10:00 截止'), findsOneWidget);
+      expect(find.textContaining('自动恢复'), findsNothing);
+      expect(find.textContaining('正在重试'), findsNothing);
+      expect(find.textContaining('暂不可用'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      // 用户主动开启会重新获得完整额度，成功后首页提示恢复正常。
+      scheduler.failReplace = false;
+      await tester.tap(find.text('开启提醒'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(store.notificationsEnabled, isTrue);
+      expect(store.remindersAvailable, isTrue);
+      expect(store.remindersRecovering, isFalse);
+      expect(store.remindersSilent, isFalse);
+      expect(scheduler.replaceCalls, calls + 3);
+      expect(store.reminders, hasLength(3));
+      expect(find.text('开启提醒'), findsNothing);
+      expect(find.text('消息提示已开启 · 截止前1天、2小时、30分钟提醒'), findsOneWidget);
+      expect(find.text('体育考勤截止提醒已开启'), findsOneWidget);
+      await tester.pumpAndSettle();
+    });
 
     testWidgets('考勤页显示自主练习任务与只读提示', (tester) async {
       final due = current.add(const Duration(days: 2));

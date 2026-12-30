@@ -2,6 +2,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../aiclass/ui/reminder_test_button.dart';
 import '../sports/data/sports_attendance_store.dart';
 import '../sports/domain/sports_attendance.dart';
 
@@ -36,9 +37,16 @@ Future<void> enableSportsAttendanceReminders(
 ) async {
   final enabled = await sports.enableNotifications();
   if (!context.mounted) return;
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text(enabled ? '体育考勤截止提醒已开启' : '未获得通知权限，请在系统设置中允许通知')),
-  );
+  final message = switch ((enabled, sports.remindersAvailable)) {
+    (true, true) => '体育考勤截止提醒已开启',
+    (true, false) => '通知权限已开启，体育考勤截止提醒将自动重试',
+    (false, true) => '未获得通知权限，请在系统设置中允许通知',
+    (false, false) =>
+      sports.remindersRecovering ? '系统通知暂不可用，将自动重试' : '系统通知暂不可用，请检查系统设置',
+  };
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
 }
 
 /// 首页「作业与待办」内的体育考勤区：直接展示进行中的自主练习与消息提醒。
@@ -300,8 +308,10 @@ class _SportsReminderHint extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final enabled = sports.notificationsEnabled;
-    final broken = enabled && !sports.remindersAvailable;
+    final silent = sports.remindersSilent;
+    final enabled = sports.notificationsEnabled && !silent;
+    final blocked = !sports.remindersAvailable && !silent;
+    final recovering = sports.remindersRecovering;
     final withDeadline =
         sports.tasks
             .where((task) => task.isActive && task.deadline != null)
@@ -309,19 +319,25 @@ class _SportsReminderHint extends StatelessWidget {
           ..sort((a, b) => a.deadline!.compareTo(b.deadline!));
     final next = withDeadline.firstOrNull;
     final String message;
-    if (enabled) {
-      message = broken ? '提醒已开启，但当前设备未能安排本地提醒' : '消息提示已开启 · 截止前1天、2小时、30分钟提醒';
+    if (blocked) {
+      message = enabled
+          ? '通知权限已开启，正在自动恢复体育考勤提醒'
+          : recovering
+          ? '系统通知暂不可用，正在自动重试'
+          : '系统通知暂不可用';
+    } else if (enabled) {
+      message = '消息提示已开启 · 截止前1天、2小时、30分钟提醒';
     } else if (next != null) {
       message =
           '消息提示：${next.title}将于 ${_sportsDeadlineLabel(next.deadline!)} 截止';
     } else {
       message = '开启消息提示，及时收到自主练习截止提醒';
     }
-    final actionLabel = enabled ? (broken ? '重试' : null) : '开启提醒';
-    final background = broken
+    final actionLabel = enabled || blocked ? null : '开启提醒';
+    final background = blocked
         ? colors.errorContainer
         : colors.surface.withValues(alpha: 0.72);
-    final foreground = broken
+    final foreground = blocked
         ? colors.onErrorContainer
         : colors.onSurfaceVariant;
     return DecoratedBox(
@@ -329,7 +345,7 @@ class _SportsReminderHint extends StatelessWidget {
         color: background,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: broken
+          color: blocked
               ? colors.error.withValues(alpha: 0.3)
               : colors.outlineVariant.withValues(alpha: 0.45),
         ),
@@ -340,12 +356,12 @@ class _SportsReminderHint extends StatelessWidget {
           children: [
             Icon(
               enabled
-                  ? (broken
+                  ? (blocked
                         ? Icons.notifications_off_outlined
                         : Icons.notifications_active_outlined)
                   : Icons.notifications_none_rounded,
               size: 18,
-              color: broken ? colors.error : colors.primary,
+              color: blocked ? colors.error : colors.primary,
             ),
             const SizedBox(width: 7),
             Expanded(
@@ -378,18 +394,25 @@ class SportsAttendancePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final sports = context.watch<SportsAttendanceStore>();
     final tasks = sports.tasks;
+    final silent = sports.remindersSilent;
+    final active = sports.notificationsEnabled && sports.remindersAvailable;
+    final blocked = !sports.remindersAvailable && !silent;
     return Scaffold(
       appBar: AppBar(
         title: const Text('体育考勤'),
         actions: [
           IconButton(
-            tooltip: sports.notificationsEnabled ? '截止提醒已开启' : '开启截止提醒',
+            tooltip: active
+                ? '截止提醒已开启'
+                : blocked
+                ? '正在自动恢复截止提醒'
+                : '开启截止提醒',
             icon: Icon(
-              sports.notificationsEnabled
+              active
                   ? Icons.notifications_active_outlined
                   : Icons.notifications_none_rounded,
             ),
-            onPressed: sports.notificationsEnabled
+            onPressed: active || blocked
                 ? null
                 : () => enableSportsAttendanceReminders(context, sports),
           ),
@@ -466,7 +489,10 @@ class _SportsStatusCard extends StatelessWidget {
     final lastLabel = last == null
         ? '尚未同步'
         : '上次同步 ${DateFormat('M月d日 HH:mm').format(last.toLocal())}';
-    final reminderLabel = sports.notificationsEnabled ? '截止提醒已开启' : '开启截止提醒';
+    final active = sports.notificationsEnabled && sports.remindersAvailable;
+    final silent = sports.remindersSilent;
+    final blocked = !sports.remindersAvailable && !silent;
+    final reminderLabel = blocked ? '正在恢复' : (active ? '截止提醒已开启' : '开启截止提醒');
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 12, 12),
@@ -495,28 +521,35 @@ class _SportsStatusCard extends StatelessWidget {
                 color: colors.onSurfaceVariant,
               ),
             ),
-            if (!sports.remindersAvailable && sports.notificationsEnabled) ...[
+            if (blocked) ...[
               const SizedBox(height: 8),
               Text(
-                '当前设备未能安排本地提醒，请检查系统通知权限。',
+                sports.notificationsEnabled
+                    ? '通知权限已开启，正在自动恢复体育考勤提醒。'
+                    : sports.remindersRecovering
+                    ? '系统通知暂不可用，正在自动重试。'
+                    : '系统通知状态暂不可用。',
                 style: theme.textTheme.bodySmall?.copyWith(color: colors.error),
               ),
             ],
             const SizedBox(height: 6),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: sports.notificationsEnabled
-                    ? null
-                    : () => enableSportsAttendanceReminders(context, sports),
-                icon: Icon(
-                  sports.notificationsEnabled
-                      ? Icons.notifications_active_outlined
-                      : Icons.notifications_none_rounded,
-                  size: 18,
+            Wrap(
+              children: [
+                TextButton.icon(
+                  onPressed: active || blocked
+                      ? null
+                      : () => enableSportsAttendanceReminders(context, sports),
+                  icon: Icon(
+                    active
+                        ? Icons.notifications_active_outlined
+                        : Icons.notifications_none_rounded,
+                    size: 18,
+                  ),
+                  label: Text(reminderLabel),
                 ),
-                label: Text(reminderLabel),
-              ),
+                if (sports.notificationsEnabled && !silent)
+                  const ReminderTestButton(sports: true),
+              ],
             ),
           ],
         ),

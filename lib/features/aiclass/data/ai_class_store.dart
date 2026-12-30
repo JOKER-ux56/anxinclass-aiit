@@ -13,6 +13,7 @@ import '../domain/ai_reminder.dart';
 import 'ai_class_api.dart';
 import 'ai_reminder_scheduler.dart';
 import 'fif_client.dart';
+import 'reminder_retry.dart';
 
 typedef _StoreScope = ({String fingerprint, int revision});
 
@@ -24,6 +25,7 @@ class AiClassStore extends ChangeNotifier {
     AiClassApi? api,
     AiReminderScheduler? scheduler,
     DateTime Function()? now,
+    List<Duration> reminderRetryDelays = defaultReminderRetryDelays,
   }) : _settings = settings,
        _prefs = prefs,
        _scheduler = scheduler ?? const NoopAiReminderScheduler(),
@@ -32,6 +34,10 @@ class AiClassStore extends ChangeNotifier {
        _revision = settings.revision,
        _accountFingerprint = _fingerprint(settings.account) {
     _api = api ?? FifClient(settings: settings, now: _now);
+    _reminderRetries = ReminderRetryController(
+      delays: reminderRetryDelays,
+      onRetry: _retryReminders,
+    );
     _settings.addListener(_onSettingsChanged);
   }
 
@@ -42,6 +48,7 @@ class AiClassStore extends ChangeNotifier {
   final AiReminderScheduler _scheduler;
   final DateTime Function() _now;
   final bool _ownsApi;
+  late final ReminderRetryController _reminderRetries;
   late AiClassApi _api;
   late String _accountFingerprint;
   late int _revision;
@@ -49,7 +56,8 @@ class AiClassStore extends ChangeNotifier {
   bool _disposed = false;
   bool _loaded = false;
   bool _syncing = false;
-  bool _notificationsEnabled = false;
+  // null 表示无法读取系统权限，区别于用户明确关闭通知。
+  bool? _notificationsEnabled = false;
   bool _remindersAvailable = true;
   bool _authRequired = false;
   String? _errorMessage;
@@ -59,6 +67,7 @@ class AiClassStore extends ChangeNotifier {
   Set<String> _seen = <String>{};
   Future<void>? _initializing;
   Future<void>? _syncTask;
+  Future<void>? _resumeTask;
   final Map<String, Future<AiNotice>> _detailTasks = {};
 
   bool get isLoaded => _loaded;
@@ -66,8 +75,16 @@ class AiClassStore extends ChangeNotifier {
   bool get authRequired => _authRequired;
   String? get errorMessage => _errorMessage;
   DateTime? get lastSyncAt => _lastSyncAt;
-  bool get notificationsEnabled => _notificationsEnabled;
-  bool get remindersAvailable => _remindersAvailable;
+  bool get notificationsEnabled => _notificationsEnabled == true;
+  bool get remindersAvailable =>
+      _notificationsEnabled != null && _remindersAvailable;
+
+  /// 首次失败后的两次自动重试仍在进行；界面只展示恢复状态，不提供手动重试。
+  bool get remindersRecovering => _reminderRetries.isRecovering;
+
+  /// 两次自动重试都失败后静默停止：不再重试，界面也不展示失败提示。
+  bool get remindersSilent => _reminderRetries.isExhausted;
+
   bool get isConfigured =>
       _settings.account.trim().isNotEmpty && _settings.password.isNotEmpty;
   List<AiNotice> get messages => _messages;
@@ -96,12 +113,23 @@ class AiClassStore extends ChangeNotifier {
   }
 
   Future<void> _initialize(bool autoSync) async {
+    final scope = _scope;
     await _loadFromCache();
+    if (_disposed || !_scopeMatches(scope)) return;
     _loaded = true;
     await _readPermissionState();
+    if (_disposed || !_scopeMatches(scope)) return;
+    // 升级前可能只保存了缓存，未成功向系统登记这些提醒。
+    if (autoSync &&
+        !_shouldAutoSync() &&
+        notificationsEnabled &&
+        _reminders.isNotEmpty) {
+      await _applyReminders(_reminders);
+      if (_disposed || !_scopeMatches(scope)) return;
+    }
     _notify();
     if (autoSync && _shouldAutoSync()) {
-      unawaited(refresh());
+      unawaited(_refreshIfStale(restoreOnFailure: true));
     }
   }
 
@@ -112,19 +140,78 @@ class AiClassStore extends ChangeNotifier {
         _now().toUtc().difference(last.toUtc()) >= autoSyncInterval;
   }
 
-  /// 回到前台或周期检查时调用；缓存新鲜时不发任何请求。
-  Future<void> refreshIfStale() async {
+  /// 从系统设置返回时总是复查本机权限，缓存新鲜时不发网络请求。
+  Future<void> refreshIfStale() {
+    final running = _resumeTask;
+    if (running != null) return running;
+    late final Future<void> task;
+    task = _refreshIfStale().whenComplete(() {
+      if (identical(_resumeTask, task)) _resumeTask = null;
+    });
+    return _resumeTask = task;
+  }
+
+  Future<void> _refreshIfStale({bool restoreOnFailure = false}) async {
     if (_disposed) return;
+    final scope = _scope;
     if (!_loaded) await initialize(autoSync: false);
-    if (!_disposed && _shouldAutoSync()) await refresh();
+    if (_disposed || !_scopeMatches(scope)) return;
+    if (_syncing || _shouldAutoSync()) {
+      await refresh();
+      // 同步成功时已重新安排提醒并检查权限。离线时仍可用缓存恢复。
+      if (_disposed || !_scopeMatches(scope) || _errorMessage == null) return;
+    }
+    final wasEnabled = notificationsEnabled;
+    final wasAvailable = remindersAvailable;
+    await _readPermissionState();
+    if (_disposed || !_scopeMatches(scope)) return;
+    if (notificationsEnabled &&
+        (!wasEnabled ||
+            !wasAvailable ||
+            (restoreOnFailure && _reminders.isNotEmpty))) {
+      await _applyReminders(_reminders);
+      if (_disposed || !_scopeMatches(scope)) return;
+    }
+    if (wasEnabled != notificationsEnabled ||
+        wasAvailable != remindersAvailable) {
+      _notify();
+    }
   }
 
   Future<void> _readPermissionState() async {
+    final scope = _scope;
+    bool? enabled;
     try {
-      _notificationsEnabled = await _scheduler.notificationsEnabled();
+      enabled = await _scheduler.notificationsEnabled();
     } catch (_) {
-      _notificationsEnabled = false;
+      enabled = null;
     }
+    if (_disposed || !_scopeMatches(scope)) return;
+    _notificationsEnabled = enabled;
+    if (enabled == null) {
+      _reminderRetries.schedule();
+    } else if (!enabled) {
+      // 用户明确关闭通知时没有可自动执行的任务；重新授权后立即安排提醒。
+      _remindersAvailable = true;
+      _reminderRetries.reset();
+    } else if (_remindersAvailable) {
+      _reminderRetries.reset();
+    }
+  }
+
+  Future<void> _retryReminders() async {
+    if (_disposed) return;
+    final scope = _scope;
+    await _readPermissionState();
+    if (_disposed || !_scopeMatches(scope)) return;
+    if (_notificationsEnabled == true && !_remindersAvailable) {
+      await _applyReminders(_reminders);
+      if (_disposed || !_scopeMatches(scope)) return;
+    }
+    if (_notificationsEnabled == true && _remindersAvailable) {
+      _reminderRetries.reset();
+    }
+    _notify();
   }
 
   Future<void> _loadFromCache() async {
@@ -354,31 +441,38 @@ class AiClassStore extends ChangeNotifier {
   }
 
   Future<bool> enableNotifications() async {
+    if (_disposed) return false;
+    _reminderRetries.reset();
+    final scope = _scope;
     var granted = false;
     try {
       granted = await _scheduler.requestPermission();
     } catch (_) {
       granted = false;
     }
+    if (_disposed || !_scopeMatches(scope)) return false;
     await _readPermissionState();
-    if (granted && !_notificationsEnabled) {
-      // Some Android versions report the permission as granted right after
-      // the dialog closes, while the notification-channel state lags briefly.
-      _notificationsEnabled = true;
-    }
-    if (granted) {
-      await _applyReminders(_reminders);
-    }
+    if (_disposed || !_scopeMatches(scope)) return false;
+    if (granted || notificationsEnabled) await _applyReminders(_reminders);
+    if (_disposed || !_scopeMatches(scope)) return false;
     _notify();
-    return _notificationsEnabled;
+    return notificationsEnabled;
   }
 
   Future<void> _applyReminders(List<AiHomeworkReminder> reminders) async {
+    final scope = _scope;
+    var available = true;
     try {
       await _scheduler.replace(reminders);
-      _remindersAvailable = true;
     } catch (_) {
-      _remindersAvailable = false;
+      available = false;
+    }
+    if (_disposed || !_scopeMatches(scope)) return;
+    _remindersAvailable = available;
+    if (available) {
+      _reminderRetries.reset();
+    } else {
+      _reminderRetries.schedule();
     }
     await _readPermissionState();
   }
@@ -423,6 +517,10 @@ class AiClassStore extends ChangeNotifier {
     _loaded = false;
     _syncing = false;
     _initializing = null;
+    _resumeTask = null;
+    _notificationsEnabled = false;
+    _remindersAvailable = true;
+    _reminderRetries.reset();
     // 旧账号的同步与详情请求仍会自行结束，但不能再被新账号复用或阻塞新同步。
     _syncTask = null;
     _detailTasks.clear();
@@ -440,6 +538,7 @@ class AiClassStore extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _reminderRetries.dispose();
     _settings.removeListener(_onSettingsChanged);
     _api.close();
     super.dispose();

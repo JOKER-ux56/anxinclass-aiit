@@ -9,6 +9,7 @@ import '../data/ai_class_store.dart';
 import '../domain/ai_notice.dart';
 import 'ai_homework_detail_page.dart';
 import 'ai_homework_widgets.dart';
+import 'reminder_test_button.dart';
 
 /// AI 课堂作业：只读同步课堂通知和作业截止时间，不包含提交入口。
 class AiHomeworkPage extends StatefulWidget {
@@ -42,9 +43,7 @@ class _AiHomeworkPageState extends State<AiHomeworkPage> {
     if (!mounted) return;
     if (!announce) return;
     final error = store.errorMessage;
-    _message(
-      error == null ? 'AI 课堂通知已更新' : '同步未完成：$error',
-    );
+    _message(error == null ? 'AI 课堂通知已更新' : '同步未完成：$error');
   }
 
   Future<void> _enableReminders() async {
@@ -53,10 +52,14 @@ class _AiHomeworkPageState extends State<AiHomeworkPage> {
     final enabled = await store.enableNotifications();
     if (!mounted) return;
     if (enabled) {
-      _message(store.remindersAvailable ? '截止提醒已开启' : '通知权限已开启，但系统提醒暂不可用');
+      _message(store.remindersAvailable ? '截止提醒已开启' : '通知权限已开启，截止提醒将自动重试');
     } else {
       _message(
-        store.remindersAvailable ? '未获得通知权限，请在系统设置中开启' : '系统提醒暂不可用，请稍后重试',
+        store.remindersAvailable
+            ? '未获得通知权限，请在系统设置中开启'
+            : store.remindersRecovering
+            ? '系统通知暂不可用，将自动重试'
+            : '系统通知暂不可用，请检查系统设置',
       );
     }
   }
@@ -74,10 +77,8 @@ class _AiHomeworkPageState extends State<AiHomeworkPage> {
     unawaited(store.markSeen(notice));
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => AiHomeworkDetailPage(
-          noticeKey: notice.key,
-          now: widget.now,
-        ),
+        builder: (_) =>
+            AiHomeworkDetailPage(noticeKey: notice.key, now: widget.now),
       ),
     );
   }
@@ -99,9 +100,7 @@ class _AiHomeworkPageState extends State<AiHomeworkPage> {
         actions: [
           IconButton(
             tooltip: '同步作业通知',
-            onPressed: store.isSyncing
-                ? null
-                : () => _refresh(announce: true),
+            onPressed: store.isSyncing ? null : () => _refresh(announce: true),
             icon: store.isSyncing
                 ? const SizedBox.square(
                     dimension: 20,
@@ -189,15 +188,16 @@ class _AiHomeworkPageState extends State<AiHomeworkPage> {
       _NoticeFilter.homework => all.where((item) => item.isHomework).toList(),
       _NoticeFilter.unread => all.where((item) => !item.locallySeen).toList(),
     };
-    final upcoming = all
-        .where(
-          (item) =>
-              item.isHomework &&
-              item.dueAt != null &&
-              item.dueAt!.isAfter(now),
-        )
-        .toList()
-      ..sort((a, b) => a.dueAt!.compareTo(b.dueAt!));
+    final upcoming =
+        all
+            .where(
+              (item) =>
+                  item.isHomework &&
+                  item.dueAt != null &&
+                  item.dueAt!.isAfter(now),
+            )
+            .toList()
+          ..sort((a, b) => a.dueAt!.compareTo(b.dueAt!));
     final nextDue = upcoming.isEmpty ? null : upcoming.first;
     final lastSync = store.lastSyncAt?.toLocal();
     return [
@@ -211,6 +211,8 @@ class _AiHomeworkPageState extends State<AiHomeworkPage> {
       _ReminderCard(
         enabled: store.notificationsEnabled,
         available: store.remindersAvailable,
+        recovering: store.remindersRecovering,
+        silent: store.remindersSilent,
         onEnable: _enableReminders,
       ),
       if (store.errorMessage case final error?) ...[
@@ -331,7 +333,11 @@ class _OverviewCard extends StatelessWidget {
             end: Alignment.bottomRight,
             colors: [
               colors.primaryContainer,
-              Color.lerp(colors.primaryContainer, colors.secondaryContainer, .6)!,
+              Color.lerp(
+                colors.primaryContainer,
+                colors.secondaryContainer,
+                .6,
+              )!,
             ],
           ),
         ),
@@ -377,17 +383,26 @@ class _OverviewCard extends StatelessWidget {
               const SizedBox(height: 18),
               Row(
                 children: [
-                  Expanded(child: _Metric(value: '$homeworkCount', label: '作业通知')),
+                  Expanded(
+                    child: _Metric(value: '$homeworkCount', label: '作业通知'),
+                  ),
                   _MetricDivider(color: foreground),
-                  Expanded(child: _Metric(value: '$upcomingCount', label: '待截止')),
+                  Expanded(
+                    child: _Metric(value: '$upcomingCount', label: '待截止'),
+                  ),
                   _MetricDivider(color: foreground),
-                  Expanded(child: _Metric(value: '$unreadCount', label: '未读')),
+                  Expanded(
+                    child: _Metric(value: '$unreadCount', label: '未读'),
+                  ),
                 ],
               ),
               if (nextDue != null && due != null) ...[
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 14),
-                  child: Divider(height: 1, color: foreground.withValues(alpha: .14)),
+                  child: Divider(
+                    height: 1,
+                    color: foreground.withValues(alpha: .14),
+                  ),
                 ),
                 Row(
                   children: [
@@ -476,18 +491,24 @@ class _ReminderCard extends StatelessWidget {
   const _ReminderCard({
     required this.enabled,
     required this.available,
+    required this.recovering,
+    required this.silent,
     required this.onEnable,
   });
 
   final bool enabled;
   final bool available;
+  final bool recovering;
+  final bool silent;
   final VoidCallback onEnable;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final accent = enabled ? colors.tertiary : colors.onSurfaceVariant;
+    final active = enabled && available;
+    final showAttention = !available && !silent;
+    final accent = active ? colors.tertiary : colors.onSurfaceVariant;
     return Card(
       margin: EdgeInsets.zero,
       elevation: 0,
@@ -500,7 +521,7 @@ class _ReminderCard extends StatelessWidget {
             Row(
               children: [
                 IconBadge(
-                  icon: enabled
+                  icon: active
                       ? Icons.notifications_active_outlined
                       : Icons.notifications_none_outlined,
                   size: 42,
@@ -522,7 +543,7 @@ class _ReminderCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        enabled
+                        active
                             ? '已开启 · 截止前 1 天、2 小时、30 分钟'
                             : '作业截止前 1 天、2 小时、30 分钟提醒',
                         style: theme.textTheme.bodySmall?.copyWith(
@@ -534,20 +555,31 @@ class _ReminderCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 10),
-                if (enabled)
+                if (active)
                   StatusBadge(
                     label: '已开启',
                     background: colors.tertiaryContainer,
                     foreground: colors.onTertiaryContainer,
                   )
+                else if (recovering || (enabled && showAttention))
+                  StatusBadge(
+                    label: '正在恢复',
+                    background: colors.secondaryContainer,
+                    foreground: colors.onSecondaryContainer,
+                  )
                 else
                   FilledButton.tonal(
-                    onPressed: available ? onEnable : null,
+                    onPressed: onEnable,
                     child: const Text('开启'),
                   ),
               ],
             ),
-            if (!available) ...[
+            if (enabled && !silent)
+              const Align(
+                alignment: Alignment.centerRight,
+                child: ReminderTestButton(sports: false),
+              ),
+            if (showAttention) ...[
               const SizedBox(height: 10),
               Row(
                 children: [
@@ -559,7 +591,11 @@ class _ReminderCard extends StatelessWidget {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      '系统提醒暂不可用，可稍后重试',
+                      enabled
+                          ? '通知权限已开启，正在自动恢复截止提醒'
+                          : recovering
+                          ? '系统通知暂不可用，正在自动重试'
+                          : '系统通知暂不可用',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colors.onSurfaceVariant,
                       ),
@@ -760,9 +796,10 @@ class _NoticeCard extends StatelessWidget {
                           AiDueBadge(notice: notice, now: now),
                         if (source.isNotEmpty || published.isNotEmpty)
                           Text(
-                            [source, published]
-                                .where((part) => part.isNotEmpty)
-                                .join(' · '),
+                            [
+                              source,
+                              published,
+                            ].where((part) => part.isNotEmpty).join(' · '),
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: colors.onSurfaceVariant,
                               fontSize: 12,
@@ -804,20 +841,16 @@ class _EmptyNotices extends StatelessWidget {
           )
         : switch (filter) {
             _NoticeFilter.homework => (
-                '暂时没有作业通知',
-                '切换到“全部”查看其他课堂通知',
-                Icons.assignment_outlined,
-              ),
+              '暂时没有作业通知',
+              '切换到“全部”查看其他课堂通知',
+              Icons.assignment_outlined,
+            ),
             _NoticeFilter.unread => (
-                '没有未读通知',
-                '全部课堂通知都已阅读',
-                Icons.mark_email_read_outlined,
-              ),
-            _ => (
-                '暂无 AI 课堂通知',
-                '下拉刷新，或稍后重新同步作业通知',
-                Icons.assignment_outlined,
-              ),
+              '没有未读通知',
+              '全部课堂通知都已阅读',
+              Icons.mark_email_read_outlined,
+            ),
+            _ => ('暂无 AI 课堂通知', '下拉刷新，或稍后重新同步作业通知', Icons.assignment_outlined),
           };
     return Card(
       margin: EdgeInsets.zero,

@@ -6,7 +6,10 @@ import 'package:anxinclass/features/aiclass/data/ai_class_store.dart';
 import 'package:anxinclass/features/aiclass/data/ai_reminder_scheduler.dart';
 import 'package:anxinclass/features/aiclass/domain/ai_notice.dart';
 import 'package:anxinclass/features/aiclass/domain/ai_reminder.dart';
+import 'package:anxinclass/features/aiclass/ui/ai_homework_page.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fakes.dart';
@@ -65,6 +68,7 @@ class _FakeScheduler implements AiReminderScheduler {
   bool enabled = false;
   bool failReplace = false;
   bool throwOnPermission = false;
+  bool throwOnRead = false;
   int permissionRequests = 0;
   int replaceCalls = 0;
   List<AiHomeworkReminder> last = const [];
@@ -79,7 +83,10 @@ class _FakeScheduler implements AiReminderScheduler {
   }
 
   @override
-  Future<bool> notificationsEnabled() async => enabled;
+  Future<bool> notificationsEnabled() async {
+    if (throwOnRead) throw StateError('notification plugin unavailable');
+    return enabled;
+  }
 
   @override
   Future<void> replace(List<AiHomeworkReminder> reminders) async {
@@ -116,9 +123,7 @@ void main() {
       content: withDetail ? '完成实验报告并上传' : '',
       sourceName: 'AI课堂',
       thumbnailUrl: '',
-      images: withDetail
-          ? ['https://cdn.example.com/$key.png']
-          : const [],
+      images: withDetail ? ['https://cdn.example.com/$key.png'] : const [],
       publishedAt: current.subtract(const Duration(hours: 1)),
       dueAt: dueAt,
       isHomework: homework,
@@ -152,6 +157,7 @@ void main() {
       api: api,
       scheduler: scheduler,
       now: () => current,
+      reminderRetryDelays: const [],
     );
   });
 
@@ -232,6 +238,7 @@ void main() {
       api: _FakeApi(),
       scheduler: restoredScheduler,
       now: () => current,
+      reminderRetryDelays: const [],
     );
     try {
       await restored.initialize(autoSync: false);
@@ -273,10 +280,7 @@ void main() {
     expect(api.detailCount, 2);
     expect(store.messages.first.detailLoaded, isTrue);
     expect(store.reminders, hasLength(3));
-    expect(
-      store.reminders.every((item) => item.noticeKey == 'uid-1'),
-      isTrue,
-    );
+    expect(store.reminders.every((item) => item.noticeKey == 'uid-1'), isTrue);
     await store.loadDetail(store.messages.first);
     expect(api.detailCount, 2);
   });
@@ -366,6 +370,7 @@ void main() {
       api: api,
       scheduler: scheduler,
       now: () => current,
+      reminderRetryDelays: const [],
     );
     try {
       await unconfigured.initialize(autoSync: false);
@@ -380,7 +385,9 @@ void main() {
     }
     settings.account = 'aiitexample0000';
     settings.password = 'synthetic';
-    api.notices = [notice('uid-1', dueAt: current.add(const Duration(days: 2)))];
+    api.notices = [
+      notice('uid-1', dueAt: current.add(const Duration(days: 2))),
+    ];
     api.gate = Completer<void>();
     await store.initialize(autoSync: false);
     final a = store.refresh();
@@ -447,6 +454,7 @@ void main() {
       api: _FakeApi(),
       scheduler: _FakeScheduler(),
       now: () => current,
+      reminderRetryDelays: const [],
     );
     try {
       await restored.initialize(autoSync: false);
@@ -454,6 +462,344 @@ void main() {
     } finally {
       restored.dispose();
     }
+  });
+
+  test('权限读取异常区别于拒绝，系统设置授权后只补排一次缓存作业', () async {
+    final due = current.add(const Duration(days: 2));
+    api.notices = [notice('uid-1', dueAt: due)];
+    scheduler.throwOnRead = true;
+    await store.initialize(autoSync: false);
+    expect(store.notificationsEnabled, isFalse);
+    expect(store.remindersAvailable, isFalse);
+    await store.refresh();
+    expect(store.remindersAvailable, isFalse);
+
+    scheduler.throwOnRead = false;
+    await store.refreshIfStale();
+    expect(store.notificationsEnabled, isFalse);
+    expect(store.remindersAvailable, isTrue);
+    expect(scheduler.replaceCalls, 1);
+
+    scheduler.enabled = true;
+    await Future.wait([store.refreshIfStale(), store.refreshIfStale()]);
+    expect(store.notificationsEnabled, isTrue);
+    expect(scheduler.replaceCalls, 2);
+    expect(scheduler.last, hasLength(3));
+    await store.refreshIfStale();
+    scheduler.enabled = false;
+    await store.refreshIfStale();
+    expect(store.notificationsEnabled, isFalse);
+    expect(scheduler.replaceCalls, 2);
+    expect(scheduler.permissionRequests, 0);
+    expect(api.fetchCount, 1);
+  });
+
+  test('升级后首次启动用新鲜缓存恢复已授权的作业提醒', () async {
+    final due = current.add(const Duration(days: 2));
+    api.notices = [notice('uid-1', dueAt: due)];
+    scheduler.failReplace = true;
+    await store.initialize(autoSync: false);
+    await store.refresh();
+    final restoredScheduler = _FakeScheduler()..enabled = true;
+    final restored = AiClassStore(
+      settings: settings,
+      prefs: prefs,
+      api: api,
+      scheduler: restoredScheduler,
+      now: () => current,
+      reminderRetryDelays: const [],
+    );
+    addTearDown(restored.dispose);
+    await restored.initialize();
+    await restored.refreshIfStale();
+    expect(restoredScheduler.replaceCalls, 1);
+    expect(restoredScheduler.last, hasLength(3));
+    expect(api.fetchCount, 1);
+  });
+
+  test('升级后缓存过期且网络不可达时，恢复仍有效的作业提醒', () async {
+    api.notices = [
+      notice('uid-1', dueAt: current.add(const Duration(days: 2))),
+    ];
+    await store.initialize(autoSync: false);
+    await store.refresh();
+    current = current.add(const Duration(hours: 1));
+    api.error = const AiClassNetworkException('离线');
+    final device = _FakeScheduler()..enabled = true;
+    final restored = AiClassStore(
+      settings: settings,
+      prefs: prefs,
+      api: api,
+      scheduler: device,
+      now: () => current,
+      reminderRetryDelays: const [],
+    );
+    addTearDown(restored.dispose);
+    await restored.initialize();
+    await pumpEventQueue();
+    expect(restored.errorMessage, '离线');
+    expect(device.last, hasLength(3));
+    expect(device.replaceCalls, 1);
+    expect(device.permissionRequests, 0);
+  });
+
+  testWidgets('作业页通知初始化异常后自动恢复，无需点击重试', (tester) async {
+    store.dispose();
+    scheduler = _FakeScheduler()..throwOnRead = true;
+    store = AiClassStore(
+      settings: settings,
+      prefs: prefs,
+      api: api,
+      scheduler: scheduler,
+      now: () => current,
+      reminderRetryDelays: const [Duration(seconds: 1)],
+    );
+    await store.initialize(autoSync: false);
+    expect(store.remindersRecovering, isTrue);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: MaterialApp(home: AiHomeworkPage(now: () => current)),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('测试提醒'), findsNothing);
+    expect(find.text('正在恢复'), findsOneWidget);
+    expect(find.text('重试'), findsNothing);
+    scheduler
+      ..throwOnRead = false
+      ..enabled = true
+      ..granted = true;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(store.notificationsEnabled, isTrue);
+    expect(store.remindersAvailable, isTrue);
+    expect(store.remindersRecovering, isFalse);
+    expect(find.text('正在恢复'), findsNothing);
+    expect(find.text('已开启'), findsOneWidget);
+    expect(find.text('测试提醒'), findsOneWidget);
+    expect(scheduler.permissionRequests, 0);
+  });
+
+  testWidgets('作业提醒调度失败后按退避自动重试并保留通知数据', (tester) async {
+    store.dispose();
+    scheduler = _FakeScheduler()
+      ..enabled = true
+      ..granted = true;
+    store = AiClassStore(
+      settings: settings,
+      prefs: prefs,
+      api: api,
+      scheduler: scheduler,
+      now: () => current,
+      reminderRetryDelays: const [Duration(seconds: 1), Duration(seconds: 3)],
+    );
+    api.notices = [
+      notice('uid-1', dueAt: current.add(const Duration(days: 2))),
+    ];
+    await store.initialize(autoSync: false);
+    await store.refresh();
+    scheduler.failReplace = true;
+    final calls = scheduler.replaceCalls;
+    expect(await store.enableNotifications(), isTrue);
+    expect(scheduler.replaceCalls, calls + 1);
+    expect(store.notificationsEnabled, isTrue);
+    expect(store.remindersAvailable, isFalse);
+    expect(store.remindersRecovering, isTrue);
+    expect(store.reminders, hasLength(3));
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(scheduler.replaceCalls, calls + 2);
+    expect(store.remindersAvailable, isFalse);
+    expect(store.remindersRecovering, isTrue);
+
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(scheduler.replaceCalls, calls + 2);
+    scheduler.failReplace = false;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(scheduler.replaceCalls, calls + 3);
+    expect(store.notificationsEnabled, isTrue);
+    expect(store.remindersAvailable, isTrue);
+    expect(store.remindersRecovering, isFalse);
+    expect(store.reminders, hasLength(3));
+
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump();
+    expect(scheduler.replaceCalls, calls + 3);
+  });
+
+  testWidgets('释放作业提醒存储后取消待执行的自动重试', (tester) async {
+    store.dispose();
+    scheduler = _FakeScheduler()..throwOnRead = true;
+    store = AiClassStore(
+      settings: settings,
+      prefs: prefs,
+      api: api,
+      scheduler: scheduler,
+      now: () => current,
+      reminderRetryDelays: const [Duration(seconds: 1)],
+    );
+    await store.initialize(autoSync: false);
+    expect(store.remindersRecovering, isTrue);
+    store.dispose();
+    expect(store.remindersRecovering, isFalse);
+    await tester.pump(const Duration(seconds: 10));
+    expect(api.fetchCount, 0);
+    // tearDown 会再次 dispose；换一个替身与旧测试保持一致。
+    store = AiClassStore(
+      settings: settings,
+      prefs: prefs,
+      api: _FakeApi(),
+      scheduler: _FakeScheduler(),
+      reminderRetryDelays: const [],
+    );
+  });
+
+  testWidgets('作业提醒两次自动重试仍失败后静默停止，不再提示', (tester) async {
+    store.dispose();
+    scheduler = _FakeScheduler()
+      ..enabled = true
+      ..granted = true;
+    store = AiClassStore(
+      settings: settings,
+      prefs: prefs,
+      api: api,
+      scheduler: scheduler,
+      now: () => current,
+    );
+    api.notices = [
+      notice('uid-1', dueAt: current.add(const Duration(days: 2))),
+    ];
+    await store.initialize(autoSync: false);
+    await store.refresh();
+    scheduler.failReplace = true;
+    final calls = scheduler.replaceCalls;
+
+    expect(await store.enableNotifications(), isTrue);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: MaterialApp(home: AiHomeworkPage(now: () => current)),
+      ),
+    );
+    await tester.pump();
+
+    // 首次失败：进入恢复状态，只显示恢复中，不提供手动重试。
+    expect(scheduler.replaceCalls, calls + 1);
+    expect(store.notificationsEnabled, isTrue);
+    expect(store.remindersAvailable, isFalse);
+    expect(store.remindersRecovering, isTrue);
+    expect(store.remindersSilent, isFalse);
+    expect(store.reminders, hasLength(3));
+    expect(find.text('正在恢复'), findsOneWidget);
+    expect(find.text('通知权限已开启，正在自动恢复截止提醒'), findsOneWidget);
+    expect(find.textContaining('重试'), findsNothing);
+
+    // 第 2 秒第 1 次自动重试，仍失败，继续等第 5 秒。
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(scheduler.replaceCalls, calls + 2);
+    expect(store.remindersAvailable, isFalse);
+    expect(store.remindersRecovering, isTrue);
+    expect(store.remindersSilent, isFalse);
+    expect(find.text('正在恢复'), findsOneWidget);
+
+    // 第 7 秒前不会提前发起第 2 次重试。
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump();
+    expect(scheduler.replaceCalls, calls + 2);
+    expect(store.remindersRecovering, isTrue);
+
+    // 第 7 秒第 2 次自动重试仍失败：静默收尾，界面回到普通未开启态。
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(scheduler.replaceCalls, calls + 3);
+    expect(store.notificationsEnabled, isTrue);
+    expect(store.remindersAvailable, isFalse);
+    expect(store.remindersRecovering, isFalse);
+    expect(store.remindersSilent, isTrue);
+    expect(store.reminders, hasLength(3));
+    await tester.pump();
+    expect(find.text('正在恢复'), findsNothing);
+    expect(find.textContaining('自动恢复'), findsNothing);
+    expect(find.textContaining('自动重试'), findsNothing);
+    expect(find.textContaining('暂不可用'), findsNothing);
+    expect(find.textContaining('重试'), findsNothing);
+    expect(find.text('测试提醒'), findsNothing);
+    expect(find.text('开启'), findsOneWidget);
+    expect(find.text('作业截止前 1 天、2 小时、30 分钟提醒'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 没有任何继续重试或重复弹消息的定时器。
+    await tester.pump(const Duration(minutes: 10));
+    await tester.pump();
+    expect(scheduler.replaceCalls, calls + 3);
+    expect(store.remindersSilent, isTrue);
+    expect(find.byType(SnackBar), findsNothing);
+
+    // 用户主动开启可获得完整的新额度，成功后正常显示已开启。
+    scheduler.failReplace = false;
+    expect(await store.enableNotifications(), isTrue);
+    await tester.pump();
+    expect(store.remindersAvailable, isTrue);
+    expect(store.remindersRecovering, isFalse);
+    expect(store.remindersSilent, isFalse);
+    expect(scheduler.replaceCalls, calls + 4);
+    expect(scheduler.last, hasLength(3));
+    expect(find.text('已开启'), findsOneWidget);
+    expect(find.text('测试提醒'), findsOneWidget);
+  });
+
+  testWidgets('作业提醒权限读取连续失败两次自动重试后同样静默', (tester) async {
+    store.dispose();
+    scheduler = _FakeScheduler()..throwOnRead = true;
+    store = AiClassStore(
+      settings: settings,
+      prefs: prefs,
+      api: api,
+      scheduler: scheduler,
+      now: () => current,
+      reminderRetryDelays: const [Duration(seconds: 1), Duration(seconds: 1)],
+    );
+    await store.initialize(autoSync: false);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: store,
+        child: MaterialApp(home: AiHomeworkPage(now: () => current)),
+      ),
+    );
+    await tester.pump();
+    expect(store.remindersRecovering, isTrue);
+    expect(store.remindersSilent, isFalse);
+    expect(find.text('正在恢复'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(store.remindersRecovering, isTrue);
+    expect(store.remindersSilent, isFalse);
+    expect(find.text('正在恢复'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(store.remindersRecovering, isFalse);
+    expect(store.remindersSilent, isTrue);
+    expect(store.remindersAvailable, isFalse);
+    expect(find.text('正在恢复'), findsNothing);
+    expect(find.textContaining('自动重试'), findsNothing);
+    expect(find.textContaining('暂不可用'), findsNothing);
+    expect(find.text('开启'), findsOneWidget);
+    expect(find.text('测试提醒'), findsNothing);
+    expect(scheduler.permissionRequests, 0);
+    expect(tester.takeException(), isNull);
+
+    await tester.pump(const Duration(minutes: 10));
+    await tester.pump();
+    expect(store.remindersSilent, isTrue);
+    expect(store.remindersRecovering, isFalse);
+    expect(find.byType(SnackBar), findsNothing);
   });
 
   test('通知授权需显式请求；调度失败标记不可用但保留作业数据', () async {
@@ -491,7 +837,9 @@ void main() {
       ..throwOnPermission = true;
     await store.refresh();
     expect(store.remindersAvailable, isTrue);
+    final beforeRetry = scheduler.replaceCalls;
     expect(await store.enableNotifications(), isTrue);
+    expect(scheduler.replaceCalls, beforeRetry + 1);
     expect(store.notificationsEnabled, isTrue);
     expect(scheduler.last, hasLength(3));
   });
@@ -584,6 +932,7 @@ void main() {
       prefs: prefs,
       api: _FakeApi(),
       scheduler: _FakeScheduler(),
+      reminderRetryDelays: const [],
     );
   });
 }
